@@ -1,0 +1,16 @@
+{
+  "name": "grit-hackathon-starter",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Starter prototype for GRIT's Youth-Led Hackathon, Johannesburg, December 2026. Fake data only.",
+  "type": "module",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.15.0"
+  }
+}

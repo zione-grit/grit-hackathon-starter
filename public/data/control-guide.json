@@ -1,0 +1,38 @@
+{
+  "checkedNote": "App menus change often. Before the demo, check every path on a real phone and fix it here.",
+  "teenNote": "Under 18? Instagram and Facebook Teen Accounts, and TikTok's settings for younger users, already switch on some of these for you. Check what yours shows.",
+  "goals": [
+    { "id": "all", "title": "Everything" },
+    { "id": "strangers", "title": "Stop strangers reaching me" },
+    { "id": "comments", "title": "Fewer hurtful comments" },
+    { "id": "content", "title": "See less harmful content" },
+    { "id": "break", "title": "Take a break" }
+  ],
+  "apps": {
+    "Instagram": [
+      { "id": "ig-private", "goals": ["strangers"], "title": "Make your account private", "what": "Only people you approve can follow you and see your posts.", "path": ["Profile", "Menu", "Settings and activity", "Account privacy", "Private account: on"] },
+      { "id": "ig-dms", "goals": ["strangers"], "title": "Choose who can message you", "what": "People you don't follow can't land straight in your messages.", "path": ["Settings and activity", "Messages and story replies", "Message controls"] },
+      { "id": "ig-comments", "goals": ["comments"], "title": "Choose who can comment", "what": "Only the people you pick can comment on your posts, or nobody.", "path": ["Settings and activity", "Comments", "Allow comments from"] },
+      { "id": "ig-hidden", "goals": ["comments"], "title": "Hide hurtful words", "what": "Comments and message requests with offensive words are hidden from you.", "path": ["Settings and activity", "Hidden Words"] },
+      { "id": "ig-limits", "goals": ["comments", "strangers"], "title": "Limit interactions for a while", "what": "When people pile on, pause comments and messages from people who don't follow you, for a time you choose.", "path": ["Settings and activity", "Limit interactions"] },
+      { "id": "ig-sensitive", "goals": ["content"], "title": "See less sensitive content", "what": "Fewer posts about violence, sex, diets and other upsetting topics in what Instagram suggests to you.", "path": ["Settings and activity", "Content preferences", "Sensitive content"] },
+      { "id": "ig-time", "goals": ["break"], "title": "Set a daily reminder", "what": "Instagram reminds you when you've been on it for the time you choose.", "path": ["Settings and activity", "Time management"] }
+    ],
+    "TikTok": [
+      { "id": "tt-private", "goals": ["strangers"], "title": "Make your account private", "what": "Only people you approve can follow you and watch your videos.", "path": ["Profile", "Menu", "Settings and privacy", "Privacy", "Private account: on"] },
+      { "id": "tt-dms", "goals": ["strangers"], "title": "Choose who can message you", "what": "Pick friends only, or nobody.", "path": ["Settings and privacy", "Privacy", "Direct messages"] },
+      { "id": "tt-comments", "goals": ["comments"], "title": "Choose who can comment", "what": "Pick who can comment on your videos, and filter out comments with words you choose.", "path": ["Settings and privacy", "Privacy", "Comments"] },
+      { "id": "tt-keywords", "goals": ["content"], "title": "Filter words from your feed", "what": "Videos with the words or hashtags you choose won't show in your feed.", "path": ["Settings and privacy", "Content preferences", "Filter video keywords"] },
+      { "id": "tt-restricted", "goals": ["content"], "title": "Turn on Restricted Mode", "what": "Limits content that may not be suitable for everyone.", "path": ["Settings and privacy", "Content preferences", "Restricted Mode"] },
+      { "id": "tt-time", "goals": ["break"], "title": "Set daily screen time", "what": "TikTok asks for a passcode when you reach your daily time.", "path": ["Settings and privacy", "Screen time", "Daily screen time"] }
+    ],
+    "Facebook": [
+      { "id": "fb-posts", "goals": ["strangers"], "title": "Choose who sees your posts", "what": "Set your future posts to Friends, not Public.", "path": ["Menu", "Settings & privacy", "Settings", "Audience and visibility", "Posts"] },
+      { "id": "fb-contact", "goals": ["strangers"], "title": "Choose who can find and contact you", "what": "Limit who can send you friend requests and look you up by phone number or email.", "path": ["Menu", "Settings & privacy", "Settings", "How people find and contact you"] },
+      { "id": "fb-messages", "goals": ["strangers"], "title": "Control message requests", "what": "Messages from people you don't know go to requests, or don't arrive at all.", "path": ["Messenger", "Settings", "Privacy and safety", "Message delivery"] },
+      { "id": "fb-comments", "goals": ["comments"], "title": "Choose who can comment on public posts", "what": "Limit comments to friends, or friends of friends.", "path": ["Menu", "Settings & privacy", "Settings", "Followers and public content"] },
+      { "id": "fb-content", "goals": ["content"], "title": "See less sensitive content", "what": "Reduce upsetting content in your Feed.", "path": ["Menu", "Settings & privacy", "Settings", "Content preferences"] },
+      { "id": "fb-time", "goals": ["break"], "title": "Set a daily time reminder", "what": "Facebook reminds you when you reach the time you choose.", "path": ["Menu", "Settings & privacy", "Your time on Facebook"] }
+    ]
+  }
+}

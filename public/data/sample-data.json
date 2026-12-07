@@ -1,0 +1,86 @@
+{
+  "_note": "All people, posts and messages here are made up for the hackathon. Do not add real names, handles, photos or stories.",
+  "factCheckPosts": [
+    {
+      "id": "fc1",
+      "author": "@health.tips.daily (fake account)",
+      "app": "TikTok",
+      "text": "Drinking hot water with lemon every morning cures HIV. Doctors don't want you to know this. Share before they delete it!",
+      "demo": {
+        "summary": "This is false and could be dangerous. There is no cure for HIV, and lemon water does not treat it.",
+        "accurate": ["Drinking water is good for your health in general."],
+        "misleading": ["Lemon water does not cure or treat HIV.", "\"Doctors don't want you to know\" is a common trick to make false claims feel secret and true."],
+        "uncertain": [],
+        "sources": [{ "name": "World Health Organization", "url": "https://www.who.int" }, { "name": "National Department of Health", "url": "https://www.health.gov.za" }],
+        "careNote": "HIV treatment (ARVs) works and is free at public clinics in South Africa. If this worries you, a clinic nurse can help."
+      }
+    },
+    {
+      "id": "fc2",
+      "author": "@mzansi.news.now (fake account)",
+      "app": "Facebook",
+      "text": "NEW LAW from 1 January: all WhatsApp calls and messages will be recorded by the government. Forward this to everyone you know!",
+      "demo": {
+        "summary": "This looks like an old chain message. There is no sign of a new law like this.",
+        "accurate": [],
+        "misleading": ["Messages like this have been shared for years in many countries and were false each time.", "\"Forward to everyone\" is a sign of a chain message, not news."],
+        "uncertain": ["Laws about phones and data do change, so check a trusted news site if you are unsure."],
+        "sources": [{ "name": "Africa Check", "url": "https://africacheck.org" }],
+        "careNote": ""
+      }
+    },
+    {
+      "id": "fc3",
+      "author": "@sis.talk (fake account)",
+      "app": "Instagram",
+      "text": "If someone shares your nudes, there's nothing you can do. Once it's online it's online forever.",
+      "demo": {
+        "summary": "Partly true, mostly misleading. It can be hard to remove things, but there are real steps that help.",
+        "accurate": ["It can be hard to remove every copy of an image once it is shared."],
+        "misleading": ["There is a lot you can do. Sharing someone's intimate images without consent is against the law in South Africa.", "Tools like StopNCII help stop images being shared on many big platforms, without you sending the image to anyone."],
+        "uncertain": [],
+        "sources": [{ "name": "StopNCII", "url": "https://stopncii.org" }, { "name": "Film and Publication Board", "url": "https://www.fpb.org.za" }],
+        "careNote": "It is never your fault if someone shares your images. You can talk to Childline on 116 or the GBV Command Centre on 0800 428 428."
+      }
+    },
+    {
+      "id": "fc4",
+      "author": "@free.data.sa (fake account)",
+      "app": "TikTok",
+      "text": "FREE 50GB DATA for students! Click the link in bio and enter your ID number and cellphone number to claim. Only 100 left!",
+      "demo": {
+        "summary": "This looks like a scam. Real networks do not ask for your ID number through a social media link.",
+        "accurate": [],
+        "misleading": ["\"Only 100 left\" is pressure to stop you thinking it through.", "Asking for your ID and phone number is a way to steal your identity or your airtime."],
+        "uncertain": ["Networks do run real promotions. Check on the network's own app or website, not a link in a post."],
+        "sources": [{ "name": "Africa Check", "url": "https://africacheck.org" }],
+        "careNote": "If you already entered your details, tell a trusted adult and contact your network."
+      }
+    },
+    {
+      "id": "fc5",
+      "author": "@real.talk.bro (fake account)",
+      "app": "Instagram",
+      "text": "If a girl wears a short skirt to a party she is asking for it. That's just facts.",
+      "demo": {
+        "summary": "This is false and harmful. Clothes are never consent.",
+        "accurate": [],
+        "misleading": ["Consent is a clear, free yes to a specific thing. What someone wears is not a yes.", "Blaming the victim makes it harder for people to speak up and get help."],
+        "uncertain": [],
+        "sources": [{ "name": "Childline South Africa", "url": "https://www.childlinesa.org.za" }],
+        "careNote": "If something happened to you or a friend, it is not your fault. Childline 116 is free and open 24 hours."
+      }
+    }
+  ],
+  "socialPosts": [
+    { "id": "s1", "author": "BlueKettle", "text": "Anyone else find it hard to switch off at night? I'm trying the 'phone in the kitchen' rule this week.", "status": "published", "likes": 4 },
+    { "id": "s2", "author": "Sunflower22", "text": "Started muting accounts that make me feel bad about my body. Feed feels lighter already.", "status": "published", "likes": 9 },
+    { "id": "s3", "author": "QuietStorm", "text": "What do you say when someone keeps asking for pics and won't take no? Asking for a friend lol", "status": "published", "likes": 2 }
+  ],
+  "workedPosts": [
+    { "id": "w1", "author": "PaperPlane", "tag": "Fake account of me", "text": "Someone made a fake account with my photos. I reported it as 'pretending to be me' and asked 5 friends to report too. It was down in 3 days.", "status": "published", "helped": 12 },
+    { "id": "w2", "author": "MangoMoon", "tag": "Pressure for pics", "text": "I made a saved reply: 'No. Don't ask again.' Then I block. Having it ready means I don't have to think when I'm panicking.", "status": "published", "helped": 18 },
+    { "id": "w3", "author": "Kwezi_Light", "tag": "Hate comments", "text": "Turned comments to 'people I follow' only. Lost nothing, gained peace.", "status": "published", "helped": 7 }
+  ],
+  "workedTags": ["Fake account of me", "Pressure for pics", "Hate comments", "Someone tracking me", "Images shared without consent", "Scams", "Other"]
+}

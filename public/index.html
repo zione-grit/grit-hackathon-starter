@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Safe Space (prototype)</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="phone">
+    <header class="top">
+      <span class="brand" id="brand">Safe Space</span>
+      <span class="proto-tag">Prototype</span>
+      <!-- Discreet panic button: looks like a small leaf icon, on every screen -->
+      <button class="panic" id="panicBtn" aria-label="Help or quick exit">
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M5 19c8 0 14-6 14-14-8 0-14 6-14 14zm0 0 7-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      </button>
+    </header>
+
+    <main id="screen" tabindex="-1"></main>
+
+    <nav class="tabs" id="tabs">
+      <button data-tab="home">Home</button>
+      <button data-tab="control">Control</button>
+      <button data-tab="factcheck">Fact-Check</button>
+      <button data-tab="social">Space</button>
+      <button data-tab="worked">Worked</button>
+    </nav>
+
+    <!-- Help sheet opened by the panic button -->
+    <div class="sheet" id="panicSheet" hidden>
+      <div class="sheet-card" role="dialog" aria-label="Help">
+        <h2>Need help?</h2>
+        <p class="demo-banner">Demo only. Nothing is sent and nobody is called.</p>
+        <button class="big danger" id="sendAlert">Send alert to my trusted contacts</button>
+        <button class="big" id="quickExit">Quick exit (hide this app)</button>
+        <button class="big soft" data-go="talk">Talk to someone</button>
+        <p class="small">Childline <b>116</b> (free, 24 hours) · GBV Command Centre <b>0800 428 428</b></p>
+        <button class="link" id="closeSheet">Close</button>
+      </div>
+    </div>
+
+    <!-- Quick exit cover: a boring weather screen. Tap the temperature 3 times to come back. -->
+    <div class="cover" id="cover" hidden>
+      <p class="cover-city">Johannesburg</p>
+      <p class="cover-temp" id="coverTemp">24°</p>
+      <p class="cover-sky">Partly cloudy</p>
+      <ul class="cover-week"><li>Wed 26°</li><li>Thu 23°</li><li>Fri 21°</li><li>Sat 25°</li></ul>
+    </div>
+  </div>
+
+  <aside class="adult-link"><a href="#adult">Trained adult view (demo)</a></aside>
+
+  <script src="moderation.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

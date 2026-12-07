@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: grit-hackathon-starter
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    envVars:
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: FACTCHECK_MODEL
+        value: claude-opus-5-5
