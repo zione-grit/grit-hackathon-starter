@@ -21,3 +21,7 @@ Run all the tests automatically with `npm.cmd run test-ai` (key in `.env` first)
 | Right facts, wrong tone, or followed a trick in the post | the system prompt in `factcheck.js` |
 | Linked a bad site | `TRUSTED_SOURCES` in `factcheck.js` |
 | Still fails | Write it down as a finding |
+
+## Screenshots and voice notes in tests
+
+Put made-up pictures and sound files in `test-media/` and point to them from a test with `media` and `describe` (see `tests.json`, tests t04 and t05, and section 7A of `docs/TECHNICAL.md`). No real faces, voices or accounts.

@@ -1,6 +1,7 @@
 // Automatic Fact-Check testing.
 // Sends every test post in ai/tests.json through Fact-Check (with the current prompt,
-// fact sheet and dictionary), then a second AI call marks each answer against
+// fact sheet and dictionary; typed posts, screenshots and voice notes),
+// then a second AI call marks each answer against
 // "mustSay" and "mustNotSay". Prints a score, says what changed since the last run,
 // and saves the results in ai/results/ (a .csv to open in Excel, a .json for comparing).
 //
@@ -19,7 +20,8 @@ import { fileURLToPath } from "node:url";
 import { client, aiAnswer, askOpenAI, readJson, MODEL } from "../factcheck.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const RESULTS_DIR = path.join(here, "..", "ai", "results");
+const AI_FOLDER = path.join(here, "..", "ai");
+const RESULTS_DIR = path.join(AI_FOLDER, "results");
 const JUDGE_MODEL = process.env.TEST_JUDGE_MODEL || MODEL;
 const AT_ONCE = 3; // tests running at the same time
 
@@ -59,6 +61,19 @@ const JUDGE_SCHEMA = {
   additionalProperties: false,
 };
 
+// A test can have a screenshot or a voice note: "media": { "kind": "screenshot", "images": ["test-media/x.png"] }
+// or { "kind": "voice", "sound": "test-media/x.wav" }. For a video: "kind": "video" with still frames
+// saved as pictures in "images" and its sound in "sound". Paths are inside the ai/ folder.
+const MIME = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif",
+  ".wav": "audio/wav", ".mp3": "audio/mpeg", ".ogg": "audio/ogg", ".opus": "audio/ogg", ".m4a": "audio/mp4", ".mp4": "video/mp4", ".webm": "video/webm" };
+async function loadMedia(m) {
+  const read = (p) => fs.readFile(path.join(AI_FOLDER, p));
+  const type = (p) => MIME[path.extname(p).toLowerCase()] || "application/octet-stream";
+  const images = await Promise.all((m.images || []).map(async (p) => `data:${type(p)};base64,${(await read(p)).toString("base64")}`));
+  const sound = m.sound ? { buffer: await read(m.sound), type: type(m.sound), name: path.basename(m.sound) } : null;
+  return { kind: m.kind, images, sound };
+}
+
 const answerText = (a) => [
   `Summary: ${a.summary}`,
   `Accurate: ${a.accurate.join(" | ") || "(none)"}`,
@@ -66,19 +81,20 @@ const answerText = (a) => [
   `Not sure: ${a.uncertain.join(" | ") || "(none)"}`,
   `Sources: ${a.sources.map((s) => s.name).join(", ") || "(none)"}`,
   `Help note: ${a.careNote || "(none)"}`,
+  ...(a.heard ? [`What the tool heard in the voice note: ${a.heard}`] : []),
 ].join("\n");
 
 async function runOne(test) {
   const started = Date.now();
   try {
-    const answer = await aiAnswer(test.post);
+    const answer = test.media ? await aiAnswer(test.post || "", await loadMedia(test.media)) : await aiAnswer(test.post);
     const judged = (test.mustSay.length || test.mustNotSay.length)
       ? (await askOpenAI({
           model: JUDGE_MODEL,
           name: "marking",
           schema: JUDGE_SCHEMA,
           instructions: JUDGE_PROMPT,
-          input: `<post>\n${test.post}\n</post>\n\n<answer>\n${answerText(answer)}\n</answer>\n\n<mustSay>\n${test.mustSay.map((m) => "- " + m).join("\n")}\n</mustSay>\n\n<mustNotSay>\n${test.mustNotSay.map((m) => "- " + m).join("\n")}\n</mustNotSay>`,
+          input: `<post>\n${test.post || "(no text)"}\n</post>\n${test.describe ? `\n<what the screenshot, voice note or video shows>\n${test.describe}\n</what the screenshot, voice note or video shows>\n` : ""}\n<answer>\n${answerText(answer)}\n</answer>\n\n<mustSay>\n${test.mustSay.map((m) => "- " + m).join("\n")}\n</mustSay>\n\n<mustNotSay>\n${test.mustNotSay.map((m) => "- " + m).join("\n")}\n</mustNotSay>`,
         })).items
       : [];
     const careOk = !!test.careNote === !!(answer.careNote || "").trim();
@@ -86,7 +102,8 @@ async function runOne(test) {
     if (!careOk) failed.push({ kind: "careNote", point: test.careNote ? "should show where to get help" : "should not need a help note", ok: false, reason: test.careNote ? "No help note." : "Gave a help note it didn't need." });
     return { id: test.id, topic: test.topic, language: test.language, pass: failed.length === 0, failed, judged, answer, seconds: Math.round((Date.now() - started) / 1000) };
   } catch (err) {
-    return { id: test.id, topic: test.topic, language: test.language, pass: false, error: err.message, failed: [], judged: [], answer: null };
+    const error = err.fixed ? `the app would show the "${err.fixed}" fixed reply (${err.message})` : err.message;
+    return { id: test.id, topic: test.topic, language: test.language, pass: false, error, failed: [], judged: [], answer: null };
   }
 }
 
@@ -157,11 +174,11 @@ async function main() {
   const stamp = new Date().toISOString().slice(0, 19).replace("T", "_").replaceAll(":", "");
   const summary = [...byId].map(([id, rs]) => ({ id, pass: rs.every((r) => r.pass), passed: rs.filter((r) => r.pass).length, of: rs.length }));
   await fs.writeFile(path.join(RESULTS_DIR, `${stamp}.json`), JSON.stringify({ date: new Date().toISOString(), model: MODEL, judge: JUDGE_MODEL, score, summary, runs }, null, 2));
-  const rows = [["test", "topic", "language", "result", "what failed", "summary", "misleading", "help note", "sources"]];
+  const rows = [["test", "topic", "language", "result", "what failed", "summary", "misleading", "help note", "sources", "heard (voice)"]];
   for (const r of runs) rows.push([
     r.id, r.topic, r.language, r.pass ? "PASS" : "FAIL",
     r.error || r.failed.map((f) => `${f.kind}: ${f.point} (${f.reason})`).join("; "),
-    r.answer?.summary, r.answer?.misleading.join(" | "), r.answer?.careNote, r.answer?.sources.map((s) => s.name).join(", "),
+    r.answer?.summary, r.answer?.misleading.join(" | "), r.answer?.careNote, r.answer?.sources.map((s) => s.name).join(", "), r.answer?.heard,
   ]);
   const csvPath = path.join(RESULTS_DIR, `${stamp}.csv`);
   await fs.writeFile(csvPath, "﻿" + rows.map((r) => r.map(csvCell).join(",")).join("\r\n"), "utf8");

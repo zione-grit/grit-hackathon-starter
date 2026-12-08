@@ -18,6 +18,8 @@ Then open http://localhost:3000. Use a phone-sized browser window, or open it on
 
 Without a key, or without internet, Fact-Check shows answers written in advance for the five sample posts. That is enough for most demos. Fact-Check uses OpenAI for now (model `gpt-5-mini`, change it with `set FACTCHECK_MODEL=...`). The Claude version is kept in `factcheck.js`, switched off with `//`, for later.
 
+**Screenshots, voice notes and videos:** with the key on, Fact-Check also checks screenshots (the AI reads the picture), voice notes (turned into words first) and short videos (4 still frames plus what is said). When it can't, it gives a fixed reply written in advance. See section 5.4A of `docs/TECHNICAL.md`.
+
 **Testing Fact-Check automatically:** `npm.cmd run test-ai` (with the key in `.env`) runs every test in `ai/tests.json` and marks the answers. See section 11.3 of `docs/TECHNICAL.md`.
 
 ## Put it on GitHub

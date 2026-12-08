@@ -91,3 +91,11 @@ main button.open-app { padding: 4px 10px; font-size: 13px; }
 .section { font-size: 17px; margin: 20px 0 4px; }
 .step.widget { background: #eef7ee; border-radius: 10px; padding: 10px 12px; border: 0; margin: 10px 0; }
 .app-card summary span { font-weight: 400; margin-left: 6px; }
+
+/* Fact-Check: screenshots, voice notes and videos */
+.shot { display: block; width: 100%; max-height: 420px; object-fit: contain; border-radius: 8px; margin: 6px 0; background: #f3f4f6; }
+.thumb { width: 72px; height: 72px; object-fit: cover; border-radius: 6px; margin: 4px 4px 0 0; }
+.post audio { width: 100%; margin: 6px 0; }
+.upload { display: inline-block; border: 1px dashed #94a3b8; border-radius: 8px; padding: 8px 12px; margin: 2px 0 6px; cursor: pointer; font-size: 14px; color: var(--accent); }
+.preview { margin: 4px 0; }
+.result details { margin: 6px 0; }

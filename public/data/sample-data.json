@@ -70,6 +70,64 @@
         "sources": [{ "name": "Childline South Africa", "url": "https://www.childlinesa.org.za" }],
         "careNote": "If something happened to you or a friend, it is not your fault. Childline 116 is free and open 24 hours."
       }
+    },
+    {
+      "id": "fc6",
+      "author": "@freeairtime.sa (fake account)",
+      "app": "Instagram",
+      "kind": "screenshot",
+      "image": "data/samples/free-airtime.png",
+      "text": "Thank you to our sponsors! Tag 5 friends and share to your story so they also get theirs before it runs out",
+      "demo": {
+        "summary": "This is a scam. No real company asks for your ID number and SIM PIN in a DM.",
+        "accurate": [],
+        "misleading": [
+          "Your SIM PIN is secret. With it and your ID number, someone can take over your number and your accounts.",
+          "\"Ends tonight\" and \"tag 5 friends\" are pressure, so you don't stop and think, and the scam spreads.",
+          "The likes and shares don't make it real. Fake accounts can buy them."
+        ],
+        "uncertain": [
+          "Networks do run real promotions. Check on the network's own app or website, never through a DM."
+        ],
+        "sources": [
+          {
+            "name": "Africa Check",
+            "url": "https://africacheck.org"
+          }
+        ],
+        "careNote": "If you already sent your details, tell a trusted adult and call your network straight away to protect your number."
+      }
+    },
+    {
+      "id": "fc7",
+      "author": "Forwarded many times",
+      "app": "WhatsApp voice note",
+      "kind": "voice",
+      "sound": "data/samples/voice-note.wav",
+      "text": "Voice note forwarded in a family group (20 seconds)",
+      "demo": {
+        "summary": "This is dangerous and false. Never drink Jik or any bleach: it is poison. And nothing cures HIV, but treatment works very well.",
+        "accurate": [
+          "HIV is a virus in the blood."
+        ],
+        "misleading": [
+          "Garlic and Jik do not kill HIV or any virus in your body. Drinking Jik can badly burn your throat and stomach.",
+          "\"My cousin is a nurse\" is used to make it sound true. Real health advice comes from a clinic, not a forwarded voice note.",
+          "\"The clinics don't want you to know\" is a trick to make you distrust the people who can actually help."
+        ],
+        "uncertain": [],
+        "sources": [
+          {
+            "name": "National Department of Health",
+            "url": "https://www.health.gov.za"
+          },
+          {
+            "name": "World Health Organization",
+            "url": "https://www.who.int"
+          }
+        ],
+        "careNote": "If someone drank Jik, call the Poison Information Helpline on 0861 555 777 or go to a clinic now. HIV tests and treatment (ARVs) are free at clinics."
+      }
     }
   ],
   "socialPosts": [

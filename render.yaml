@@ -8,6 +8,8 @@ services:
     envVars:
       - key: OPENAI_API_KEY
         sync: false
+      - key: TRANSCRIBE_MODEL
+        value: gpt-4o-mini-transcribe
       - key: FACTCHECK_MODEL
         value: gpt-5-mini
       # Claude, for later:

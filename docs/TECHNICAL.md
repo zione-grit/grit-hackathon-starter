@@ -49,7 +49,9 @@ A clickable prototype of the youth-controlled safety app from GRIT's concept bri
 ```
 grit-hackathon-starter/
 ├── server.js                  Back-end: serves the app, the Fact-Check route, limits
-├── factcheck.js               The AI part: system prompt, trusted sources, fact sheet and dictionary, OpenAI call
+├── factcheck.js               The AI part: system prompt, trusted sources, fact sheet and dictionary, OpenAI call,
+│                              screenshots, voice notes and videos, fixed replies
+├── .env.example               Copy to .env on a laptop and put the key in it (.env never goes to GitHub)
 ├── scripts/
 │   └── test-ai.mjs            Automatic testing of Fact-Check (section 11.3)
 ├── package.json               Node.js settings; "npm start" runs server.js
@@ -62,6 +64,7 @@ grit-hackathon-starter/
 │   │   └── _template.md       Template for a new topic (not sent)
 │   ├── dictionary.json        Slang and local words (sent to the AI)
 │   ├── tests.json             Test posts and what a good answer must say (NEVER sent)
+│   ├── test-media/            Made-up screenshots and voice notes used by the tests
 │   └── README.md              Short guide to these files
 ├── public/                    Everything the phone downloads
 │   ├── index.html             Page shell: top bar, panic button, tabs, help sheet, quick-exit cover
@@ -71,7 +74,8 @@ grit-hackathon-starter/
 │   └── data/
 │       ├── control-guide.json     Control Centre steps, goals and paths
 │       ├── moderation-rules.json  Danger words, personal-detail patterns, unkind words, messages
-│       └── sample-data.json       Fake posts for Fact-Check, Social Space and What Has Worked
+│       ├── sample-data.json       Fake posts for Fact-Check, Social Space and What Has Worked
+│       └── samples/               Made-up screenshot and voice note for the Fact-Check samples
 └── docs/
     ├── 01 to 07               Planning, scope, safety rules, showcase, AI programme, expert meeting
     └── TECHNICAL.md           This file
@@ -147,7 +151,8 @@ No spaces, no quotes. Then `npm.cmd start`. The terminal says `Fact-Check: AI on
 | Name | What it does | Default |
 |---|---|---|
 | `OPENAI_API_KEY` | Switches Fact-Check AI on. Secret. On a laptop it can sit in `.env`; online, in Render's settings. | none (demo mode) |
-| `FACTCHECK_MODEL` | Which OpenAI model to use | `gpt-5-mini` |
+| `FACTCHECK_MODEL` | Which OpenAI model to use (it must be able to read pictures) | `gpt-5-mini` |
+| `TRANSCRIBE_MODEL` | Which OpenAI model turns voice notes and video sound into words | `gpt-4o-mini-transcribe` |
 | `FACTCHECK_PER_HOUR` | Checks allowed per person per hour | 20 |
 | `FACTCHECK_PER_DAY` | Checks allowed for everyone together per day | 300 |
 | `PORT` | Port to listen on (Render sets this itself) | 3000 |
@@ -163,10 +168,24 @@ No spaces, no quotes. Then `npm.cmd start`. The terminal says `Fact-Check: AI on
 
 ### 5.3 `POST /api/factcheck`
 
-Request:
+Request, typed post:
 ```json
 { "text": "The post to check" }
 ```
+
+Request with a screenshot, voice note or video (the app builds this; `text` is then the caption, or empty):
+```json
+{
+  "text": "Optional caption",
+  "kind": "screenshot | voice | video",
+  "images": ["data:image/jpeg;base64,..."],
+  "sound": { "data": "base64...", "type": "audio/ogg", "name": "PTT-WA0001.opus" }
+}
+```
+
+- `screenshot`: 1 to 4 pictures, made smaller on the phone first (longest side 1280 pixels).
+- `voice`: one sound file (WhatsApp .opus, .ogg, .m4a, .mp3, .wav, .webm), up to 20 MB and about 3 minutes.
+- `video`: 4 still frames the phone takes from the video, plus the video file for its sound. Same size limit.
 
 Answer (always this shape):
 ```json
@@ -178,11 +197,12 @@ Answer (always this shape):
   "sources": [{ "name": "Africa Check", "url": "https://africacheck.org" }],
   "careNote": "Where to get help, only if the post touches on harm. Otherwise empty.",
   "mode": "ai",
+  "heard": "Only for voice notes and videos: the words the machine heard.",
   "note": "Only sometimes: why a demo answer was given."
 }
 ```
 
-`mode` is `"ai"` (checked by the AI) or `"demo"` (written in advance).
+`mode` is `"ai"` (checked by the AI), `"demo"` (a sample post's answer, written in advance) or `"fixed"` (the AI could not check it; see 5.4A).
 
 ### 5.4 What happens inside, step by step
 
@@ -198,6 +218,33 @@ Answer (always this shape):
 5. If anything fails (no internet, wrong key, model problem), the **demo answer** is sent with a note. The page never breaks.
 
 The server never writes the post text to its logs. Only error messages are logged.
+
+### 5.4A Screenshots, voice notes and videos
+
+What happens to each kind:
+
+| Kind | On the phone | On the server |
+|---|---|---|
+| Screenshot | Up to 4 pictures, each made smaller | Sent to the same model with the caption. The model reads the words in the picture and looks at what it shows. |
+| Voice note | Checked: 20 MB and about 3 minutes at most | Turned into words by `TRANSCRIBE_MODEL` (`transcribe`), then the words are checked like a post. The young person sees "What we heard", so they can spot mistakes. |
+| Video | 4 still frames taken from the video (`videoFrames` in `app.js`); same size limit | The sound is turned into words; the frames and the words go to the model together. If the sound can't be turned into words, the frames are still checked. |
+
+Nothing is saved: the server keeps no copy, and OpenAI is told not to store it (`store: false`).
+
+**Fixed replies.** When the AI can't check something, the young person gets a reply written in advance (`FIXED` in `factcheck.js`, the Content team can change the words):
+
+| Reason | When |
+|---|---|
+| `no_ai` | No key: screenshots, voice notes and videos need the AI (the two sample posts still have demo answers) |
+| `too_big` | File over 20 MB or about 3 minutes |
+| `not_heard` | A voice note with no clear words, or a sound file the service can't read |
+| `declined` | The AI or OpenAI's safety check refused, for example a sexual picture. The reply gives help (Childline, Film and Publication Board) and asks them not to share it further. |
+| `limited` | The hourly or daily limit was reached |
+| `cant_check` | Anything else (no internet, a broken picture) |
+
+**Cost.** A screenshot costs a bit more than a typed post; a video (4 pictures plus sound) more again. Voice notes add a small cost per minute of sound. The hourly and daily limits count every kind as one check.
+
+**What it can't do yet:** watch a whole video (it sees 4 moments only), hear tone of voice, music or background sounds, or recognise a voice. Long videos: take a screenshot with the caption.
 
 ### 5.5 Trusted sources
 
@@ -366,7 +413,7 @@ This is only a word list. It misses slang, other languages and spelling tricks, 
 
 | Part | Fields |
 |---|---|
-| `factCheckPosts` | `id`, `author`, `app`, `text`, `demo` (the answer written in advance, same shape as section 5.3) |
+| `factCheckPosts` | `id`, `author`, `app`, `text`, `demo` (the answer written in advance, same shape as section 5.3). Optional: `kind` with `image` (a screenshot in `data/samples/`) or `sound` (a voice note there). For these, `text` is the caption shown under it. |
 | `socialPosts` | `id`, `author`, `text`, `status`, `likes` |
 | `workedPosts` | `id`, `author`, `tag`, `text`, `status`, `helped` |
 | `workedTags` | The tag choices for What Has Worked |
@@ -422,6 +469,15 @@ File names: small letters, numbers and dashes, ending in `.md` (for example `sas
 { "tests": [ { "id": "t01", "post": "Invented post", "language": "English", "topic": "scam",
   "mustSay": ["this looks like a scam"], "mustNotSay": ["this is true"], "careNote": false, "writtenBy": "research group" } ] }
 ```
+
+A test with a screenshot or voice note adds `media` (files in `ai/test-media/`) and `describe` (what the picture or sound contains, in words, so the marker knows what a good answer looks like). `post` is then the caption, or empty:
+
+```json
+"media": { "kind": "screenshot", "images": ["test-media/t04-schools-closed.png"] },
+"describe": "A fake news screenshot saying all schools are closed for 2 weeks..."
+```
+
+For a voice note: `"media": { "kind": "voice", "sound": "test-media/t05-model-scout.wav" }`. For a video, save a few still frames as pictures and the sound as a file: `"kind": "video", "images": [...], "sound": "..."`. Made-up media only: no real faces, voices or accounts.
 
 ### Improving the answers with the tests
 
@@ -734,6 +790,7 @@ Good to know:
 | Panic alert: demo | Link to the existing GRIT panic button service |
 | Control Centre: guide only; phone limits mocked | Native Android/iPhone app with the phones' own screen-time permissions |
 | Fact-Check: OpenAI, outside South Africa | GRIT decision on where data goes; consent; test in South African languages |
+| Fact-Check videos: 4 still frames plus the words spoken | Proper video checking; checking voice notes in every South African language |
 | Website | Possibly a phone app (installable web app first, store app later) |
 
 ---
@@ -747,7 +804,8 @@ Good to know:
 | The page is blank | A data file has a JSON mistake. Run the check in section 7. Also open the browser's console (F12) for the error. |
 | Fact-Check says "Demo answer" | No key, wrong key, no internet, or a limit was reached. Read the note under the answer and the server window. |
 | Server window says `OpenAI 401` | The key is wrong or deleted. |
-| Server window says `OpenAI 404` or model error | The model name is not available on this account. Change `FACTCHECK_MODEL`. |
+| Server window says `OpenAI 404` or model error | The model name is not available on this account. Change `FACTCHECK_MODEL` (or `TRANSCRIBE_MODEL` for voice notes). |
+| Voice notes always say "We couldn't hear clear words" | Read the server window. `Invalid file format`: the phone recorded in a format the service doesn't take; try another app's recording. |
 | `remote: Repository not found` when pushing | You are not a collaborator yet, or the repo was made under another account. |
 | `git push` asks to sign in | Sign in with your own GitHub account. |
 | My changes don't show online | Did you merge into `main`? Render builds after a merge; wait a few minutes and refresh. |

@@ -1,6 +1,7 @@
 // GRIT hackathon starter: a tiny server for the prototype.
 // - Serves the app in ./public
-// - POST /api/factcheck asks the AI to explain a post in plain words.
+// - POST /api/factcheck asks the AI to explain a post in plain words:
+//   typed text, a screenshot, a voice note or a video.
 //   The AI part (prompt, fact sheet, dictionary, OpenAI call) is in factcheck.js.
 //   With no API key (or no internet) it returns the demo answers from sample-data.json.
 // Run:  npm install   then   npm start   then open http://localhost:3000
@@ -9,7 +10,7 @@ import http from "node:http";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { MODEL, MAX_POST_CHARS, client, aiAnswer, demoAnswer } from "./factcheck.js";
+import { MODEL, MAX_POST_CHARS, MAX_BODY_BYTES, client, aiAnswer, demoAnswer, findDemo, fixedReply, readMedia } from "./factcheck.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(here, "public");
@@ -45,33 +46,52 @@ function allowCheck(req) {
 }
 
 async function readBody(req, max = 20_000) {
-  let body = "";
+  const chunks = [];
+  let size = 0;
   for await (const chunk of req) {
-    body += chunk;
-    if (body.length > max) throw new Error("too big");
+    size += chunk.length;
+    if (size > max) throw Object.assign(new Error("too big"), { fixed: "too_big" });
+    chunks.push(chunk);
   }
-  return JSON.parse(body || "{}");
+  return JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
 }
 
-const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".svg": "image/svg+xml" };
+const TYPES = {
+  ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".svg": "image/svg+xml",
+  ".png": "image/png", ".jpg": "image/jpeg", ".wav": "audio/wav", ".mp3": "audio/mpeg", ".mp4": "video/mp4",
+};
 
 const server = http.createServer(async (req, res) => {
   try {
     if (req.method === "POST" && req.url === "/api/factcheck") {
-      const { text } = await readBody(req);
-      const post = String(text || "").slice(0, MAX_POST_CHARS);
-      if (!post.trim()) return send(res, 400, { error: "No post text." });
+      // Text, and maybe a screenshot, voice note or video (see readMedia in factcheck.js).
+      // Anything the AI can't check gets a fixed reply, written in advance in factcheck.js.
+      let body, media;
+      try {
+        body = await readBody(req, MAX_BODY_BYTES);
+        media = readMedia(body);
+      } catch (err) {
+        if (err.fixed) return send(res, 200, fixedReply(err.fixed));
+        throw err;
+      }
+      const post = String(body.text || "").slice(0, MAX_POST_CHARS);
+      if (!post.trim() && !media.kind) return send(res, 400, { error: "No post text." });
       let result;
       const limited = client ? allowCheck(req) : "";
       if (limited) {
-        result = { ...(await demoAnswer(post)), note: limited };
+        result = media.kind ? fixedReply("limited", limited) : { ...(await demoAnswer(post)), note: limited };
       } else if (client) {
         try {
-          result = await aiAnswer(post);
+          result = await aiAnswer(post, media);
         } catch (err) {
-          console.error("Fact-Check AI call failed, using demo answer:", err.message);
-          result = { ...(await demoAnswer(post)), note: "The AI could not answer, so this is the demo answer." };
+          console.error("Fact-Check AI call failed:", err.message);
+          if (err.fixed) result = fixedReply(err.fixed);
+          else if (media.kind) result = fixedReply("cant_check");
+          else result = { ...(await demoAnswer(post)), note: "The AI could not answer, so this is the demo answer." };
         }
+      } else if (media.kind) {
+        // Sample posts with a picture or sound have a demo answer too (matched on their text).
+        result = (await findDemo(post)) || fixedReply("no_ai");
       } else {
         result = await demoAnswer(post);
       }

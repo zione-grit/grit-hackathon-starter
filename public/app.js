@@ -171,37 +171,161 @@ function onPhone(e) {
 function savedMsg(what) { document.getElementById("saved").textContent = `Saved: ${what} (in this prototype only).`; }
 
 // ---------- Fact-Check ----------
+// Text, screenshots, voice notes and videos. Pictures are made smaller on the phone before
+// they are sent. For a video, the phone takes 4 still frames and sends them with the sound.
+const MAX_PICTURES = 4;
+const MAX_FILE_MB = 20;      // voice note or video
+const MAX_SECONDS = 180;     // voice note or video: about 3 minutes
+let ownFiles = [];
+
 function factcheck() {
+  ownFiles = [];
   screen.innerHTML = `
     <h1>Fact-Check</h1>
     <p class="muted">Tap a post to check it. In a real app you would share a post to us. We never read your feed.</p>
     ${data.factCheckPosts.map((p) => `
       <article class="post">
-        <p class="meta">${esc(p.author)} · ${p.app}</p>
+        <p class="meta">${esc(p.author)} · ${esc(p.app)}</p>
+        ${p.image ? `<img class="shot" src="${esc(p.image)}" alt="Screenshot of the post">` : ""}
+        ${p.sound ? `<audio controls preload="none" src="${esc(p.sound)}"></audio>` : ""}
         <p>${esc(p.text)}</p>
         <button class="check" data-id="${p.id}">Fact-check this</button>
         <div class="result" id="r-${p.id}" aria-live="polite"></div>
       </article>`).join("")}
     <article class="post">
       <p class="meta">Try your own (made-up) post</p>
-      <textarea id="ownPost" rows="3" maxlength="2000" placeholder="Paste or type a made-up post. No real names or messages."></textarea>
+      <textarea id="ownPost" rows="3" maxlength="2000" placeholder="Type or paste the words of a made-up post, or its caption."></textarea>
+      <label class="upload">
+        <input type="file" id="ownFile" accept="image/*,audio/*,video/*,.opus,.ogg,.m4a" multiple hidden>
+        + Add a screenshot, voice note or video
+      </label>
+      <div id="ownPreview" class="preview"></div>
+      <p class="small muted">Made-up posts only. Crop out names and faces. Never add nude or sexual pictures of anyone.
+        If someone is threatening you with pictures, <button class="link small" data-go="talk">talk to someone</button>.</p>
       <button class="check" data-id="own">Fact-check this</button>
       <div class="result" id="r-own" aria-live="polite"></div>
     </article>`;
   screen.querySelectorAll("button.check").forEach((b) => b.onclick = () => runCheck(b));
+  document.getElementById("ownFile").onchange = (e) => { pickFiles([...e.target.files]); e.target.value = ""; };
+}
+
+function mediaKind(file) {
+  if (file.type.startsWith("image/")) return "screenshot";
+  if (file.type.startsWith("video/")) return "video";
+  if (file.type.startsWith("audio/") || /\.(opus|ogg|m4a|mp3|wav|aac|amr|webm)$/i.test(file.name)) return "voice";
+  return "";
+}
+
+function pickFiles(files) {
+  const known = files.filter(mediaKind);
+  const pictures = known.filter((f) => mediaKind(f) === "screenshot");
+  // Up to 4 pictures together, or one voice note, or one video.
+  ownFiles = pictures.length === known.length ? pictures.slice(0, MAX_PICTURES) : known.filter((f) => mediaKind(f) !== "screenshot").slice(0, 1);
+  const preview = document.getElementById("ownPreview");
+  if (!ownFiles.length) { preview.innerHTML = files.length ? `<p class="small">We can check pictures, voice notes and videos only.</p>` : ""; return; }
+  const kind = mediaKind(ownFiles[0]);
+  const url = (f) => URL.createObjectURL(f);
+  preview.innerHTML = `
+    ${kind === "screenshot" ? ownFiles.map((f) => `<img class="thumb" src="${url(f)}" alt="Your screenshot">`).join("") : ""}
+    ${kind === "voice" ? `<audio controls src="${url(ownFiles[0])}"></audio>` : ""}
+    ${kind === "video" ? `<video class="shot" controls muted playsinline src="${url(ownFiles[0])}"></video>` : ""}
+    <p class="small">${kind === "screenshot" ? `${ownFiles.length} picture${ownFiles.length > 1 ? "s" : ""}` : kind === "voice" ? "Voice note" : "Video"} added.
+      <button class="link small" id="removeFiles">Remove</button></p>
+    ${pictures.length > MAX_PICTURES && kind === "screenshot" ? `<p class="small">Only the first ${MAX_PICTURES} pictures are checked.</p>` : ""}`;
+  document.getElementById("removeFiles").onclick = () => { ownFiles = []; preview.innerHTML = ""; };
+}
+
+// A picture, made smaller (longest side 1280 pixels) and turned into text the server can receive.
+async function shrinkPicture(blob, maxSide = 1280) {
+  const bmp = await createImageBitmap(blob);
+  const scale = Math.min(1, maxSide / Math.max(bmp.width, bmp.height));
+  const c = document.createElement("canvas");
+  c.width = Math.round(bmp.width * scale); c.height = Math.round(bmp.height * scale);
+  c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+  return c.toDataURL("image/jpeg", 0.8);
+}
+
+function toBase64(blob) {
+  return new Promise((ok, fail) => {
+    const r = new FileReader();
+    r.onload = () => ok(String(r.result).split(",")[1]);
+    r.onerror = () => fail(r.error);
+    r.readAsDataURL(blob);
+  });
+}
+
+const within = (ms, promise) => Promise.race([promise, new Promise((_, fail) => setTimeout(() => fail(new Error("timeout")), ms))]);
+
+// How long a voice note or video is, in seconds (null if the phone can't tell).
+async function mediaSeconds(file, kind) {
+  const el = document.createElement(kind === "video" ? "video" : "audio");
+  el.preload = "metadata"; el.src = URL.createObjectURL(file);
+  try {
+    await within(5000, new Promise((ok, fail) => { el.onloadedmetadata = ok; el.onerror = fail; }));
+    return Number.isFinite(el.duration) ? el.duration : null;
+  } catch { return null; } finally { URL.revokeObjectURL(el.src); }
+}
+
+// 4 still frames from a video, spread across it.
+async function videoFrames(file, count = 4) {
+  const v = document.createElement("video");
+  v.muted = true; v.playsInline = true; v.preload = "auto"; v.src = URL.createObjectURL(file);
+  try {
+    await within(15000, new Promise((ok, fail) => { v.onloadeddata = ok; v.onerror = () => fail(new Error("cannot play")); }));
+    const length = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : 8;
+    const frames = [];
+    for (let i = 0; i < count; i++) {
+      v.currentTime = Math.min(length * (i + 0.5) / count, Math.max(0, length - 0.1));
+      await within(5000, new Promise((ok) => { v.onseeked = ok; }));
+      const scale = Math.min(1, 768 / Math.max(v.videoWidth, v.videoHeight));
+      const c = document.createElement("canvas");
+      c.width = Math.round(v.videoWidth * scale); c.height = Math.round(v.videoHeight * scale);
+      c.getContext("2d").drawImage(v, 0, 0, c.width, c.height);
+      frames.push(c.toDataURL("image/jpeg", 0.7));
+    }
+    return frames;
+  } finally { URL.revokeObjectURL(v.src); }
+}
+
+// What to send for a post: text, plus { kind, images, sound } for a screenshot, voice note or video.
+async function mediaFor(id) {
+  if (id !== "own") {
+    const p = data.factCheckPosts.find((x) => x.id === id);
+    if (p.image) return { kind: "screenshot", images: [await shrinkPicture(await (await fetch(p.image)).blob())] };
+    if (p.sound) { const b = await (await fetch(p.sound)).blob(); return { kind: "voice", sound: { data: await toBase64(b), type: b.type || "audio/wav", name: p.sound.split("/").pop() } }; }
+    return {};
+  }
+  if (!ownFiles.length) return {};
+  const kind = mediaKind(ownFiles[0]);
+  if (kind === "screenshot") return { kind, images: await Promise.all(ownFiles.map((f) => shrinkPicture(f))) };
+  const f = ownFiles[0];
+  const seconds = await mediaSeconds(f, kind);
+  if (f.size > MAX_FILE_MB * 1024 * 1024 || (seconds && seconds > MAX_SECONDS)) return { tooBig: true };
+  const sound = { data: await toBase64(f), type: f.type, name: f.name };
+  if (kind === "voice") return { kind, sound };
+  let images = [];
+  try { images = await videoFrames(f); } catch { /* the phone can't play this video: the sound is still checked */ }
+  return { kind, images, sound };
 }
 
 async function runCheck(btn) {
   const id = btn.dataset.id;
   const text = id === "own" ? document.getElementById("ownPost").value : data.factCheckPosts.find((p) => p.id === id).text;
   const out = document.getElementById("r-" + id);
-  if (!text.trim()) { out.innerHTML = `<p class="small">Type a post first.</p>`; return; }
+  if (!text.trim() && !(id === "own" && ownFiles.length)) { out.innerHTML = `<p class="small">Type a post, or add a screenshot, voice note or video first.</p>`; return; }
   btn.disabled = true;
-  out.innerHTML = `<p class="small muted">Checking…</p>`;
+  out.innerHTML = `<p class="small muted">Getting it ready…</p>`;
   try {
-    const r = await fetch("/api/factcheck", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }) }).then((x) => x.json());
+    const media = await mediaFor(id);
+    if (media.tooBig) {
+      out.innerHTML = `<p><b>This file is too big to check.</b></p><p class="small">Voice notes and videos: up to about 3 minutes. For a longer video, take a screenshot of it with its caption, or type what it says.</p>`;
+      return;
+    }
+    out.innerHTML = `<p class="small muted">Checking…${media.sound ? " Voice notes and videos can take up to a minute." : ""}</p>`;
+    const r = await fetch("/api/factcheck", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, ...media }) }).then((x) => x.json());
     if (r.error) throw new Error(r.error);
     const list = (title, items, cls) => items.length ? `<h3 class="${cls}">${title}</h3><ul>${items.map((i) => `<li>${esc(i)}</li>`).join("")}</ul>` : "";
+    const footer = { ai: "Checked by AI. AI can be wrong.", demo: "Demo answer, written in advance.", fixed: "The AI could not check this, so this reply was written in advance." }[r.mode] || "";
     out.innerHTML = `
       <p><b>${esc(r.summary)}</b></p>
       ${list("What's accurate", r.accurate, "ok")}
@@ -209,7 +333,9 @@ async function runCheck(btn) {
       ${list("Not sure / check this", r.uncertain, "maybe")}
       ${r.sources.length ? `<p class="small">Sources: ${r.sources.map((s) => `<a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.name)}</a>`).join(", ")}</p>` : ""}
       ${r.careNote ? `<p class="care">${esc(r.careNote)}</p>` : ""}
-      <p class="small muted">${r.mode === "ai" ? "Checked by AI. AI can be wrong." : "Demo answer, written in advance."}${r.note ? " " + esc(r.note) : ""}</p>`;
+      ${r.heard ? `<details class="small"><summary>What we heard</summary><p>${esc(r.heard)}</p><p class="muted">Written by a machine, so it may have mistakes.</p></details>` : ""}
+      ${media.kind === "video" && media.images.length ? `<details class="small"><summary>What the AI looked at</summary>${media.images.map((src) => `<img class="thumb" src="${src}" alt="A still from the video">`).join("")}</details>` : ""}
+      <p class="small muted">${footer}${r.note ? " " + esc(r.note) : ""}</p>`;
   } catch {
     out.innerHTML = `<p class="small">Could not check right now. Is the server running?</p>`;
   } finally { btn.disabled = false; }
