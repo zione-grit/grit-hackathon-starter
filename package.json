@@ -5,7 +5,8 @@
   "description": "Starter prototype for GRIT's Youth-Led Hackathon, Johannesburg, December 2026. Fake data only.",
   "type": "module",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "test-ai": "node scripts/test-ai.mjs"
   },
   "engines": {
     "node": ">=18"

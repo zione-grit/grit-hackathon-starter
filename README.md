@@ -21,7 +21,9 @@ set OPENAI_API_KEY=the-event-key
 npm start
 ```
 
-Without a key, or without internet, Fact-Check shows answers written in advance for the five sample posts. That is enough for most demos. Fact-Check uses OpenAI for now (model `gpt-5-mini`, change it with `set FACTCHECK_MODEL=...`). The Claude version is kept in `server.js`, switched off with `//`, for later.
+Without a key, or without internet, Fact-Check shows answers written in advance for the five sample posts. That is enough for most demos. Fact-Check uses OpenAI for now (model `gpt-5-mini`, change it with `set FACTCHECK_MODEL=...`). The Claude version is kept in `factcheck.js`, switched off with `//`, for later.
+
+**Testing Fact-Check automatically:** `npm.cmd run test-ai` (with the key set) runs every test in `ai/tests.json` and marks the answers. See section 11.3 of `docs/TECHNICAL.md`.
 
 ## Put it on GitHub
 
@@ -73,7 +75,8 @@ Try it: in Social Space, post "he will leak my nudes" (goes to the adult queue, 
 - `public/data/sample-data.json`: fake posts. Add more, all invented.
 - `public/app.js`: the screens. Plain JavaScript, no build step.
 - `public/styles.css`: the look.
-- `server.js`: the Fact-Check prompt and the trusted sources list.
+- `server.js`: the server. `factcheck.js`: the Fact-Check prompt, the trusted sources list and the AI call.
+- `ai/`: the AI's fact sheet, dictionary and tests. Plain text files, no coding needed. See `ai/README.md` and "Writing a new file" in `docs/TECHNICAL.md`.
 
 ## Limits (say these out loud in the demo)
 

@@ -19,7 +19,7 @@ Hackathon: 9 to 11 December 2026, UniPOD, Johannesburg. Two build days, then gra
 | 3 | One shared place for the code | **One GitHub repo** (zione-grit/grit-hackathon-starter). Each expert uses their own GitHub account. Young people do not need accounts. |
 | 4 | Who joins up the parts | **One named expert**, ideally the Front-end lead. Merges at the 14:50 regroup on Day 1 and through Sprint 4 on Day 2, not only at the end. |
 | 5 | Where the data lives | **Only in the browser (fake data).** No database at the event. The Back-end and Safety team documents how real data would be handled (anonymity, data minimisation, POPIA) as its Sprint 1 output. |
-| 6 | AI for Fact-Check | **OpenAI for now (the Claude version is kept, switched off), through the event key on the server.** No other AI tool gets any real personal information. The AI expert owns the Fact-Check instructions and trusted sources in `server.js`. |
+| 6 | AI for Fact-Check | **OpenAI for now (the Claude version is kept, switched off), through the event key on the server.** No other AI tool gets any real personal information. The AI expert owns the Fact-Check instructions and trusted sources in `factcheck.js`, and runs the automatic tests (`npm.cmd run test-ai`). |
 | 7 | Panic button | **Inside our app on every screen, plus a home-screen shortcut idea.** It cannot appear inside Instagram or TikTok. Question for GRIT: can the prototype link to the existing GRIT App panic button, or do we show a demo? |
 | 8 | Second Thought | **Not built.** Under ethical review. Teams can sketch questions for the review only. |
 | 9 | Hosting for the demo | **Render** (free), from the GitHub repo. Open the link a few minutes before the demo, because the free plan sleeps. |
@@ -30,7 +30,7 @@ Hackathon: 9 to 11 December 2026, UniPOD, Johannesburg. Two build days, then gra
 |---|---|---|
 | UX/UI | Wording and look: `public/data/control-guide.json`, `public/styles.css`, paper wireframes | Wireframe of the main flow |
 | Front-end | Screens: `public/app.js`, `public/index.html` | Basic navigation |
-| Back-end and Safety | Fact-Check server (`server.js`), moderation (`public/moderation.js`), what the app can access | Data architecture decisions written down |
+| Back-end and Safety | Fact-Check (`factcheck.js`, `server.js`), moderation (`public/moderation.js`), what the app can access | Data architecture decisions written down |
 | Content, safeguarding and moderation | `public/data/moderation-rules.json` (with the young people), referral wording, fake posts in `sample-data.json` | First draft of two content sections |
 
 ## Things to check on a real phone before Day 1

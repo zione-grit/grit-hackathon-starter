@@ -35,7 +35,8 @@ Prototype demo at 11:30. Open the live link a few minutes before, because the fr
 |---|---|---|
 | Fact-Check in the starter (event key) | Everyone | Check fake posts and judge the answers |
 | `public/data/moderation-rules.json` | Young people with the Content team | Moderation words and messages, no coding |
-| `server.js` | AI expert | Fact-Check instructions and trusted sources |
+| `factcheck.js` | AI expert | Fact-Check instructions and trusted sources |
+| `npm.cmd run test-ai` | AI expert | Runs every test in `ai/tests.json` and marks the answers automatically |
 | Test log sheet | Everyone testing | What was typed, what the AI did, what it should have done |
 | African tokenizer demo | Optional, any break | Shows how an AI cuts up their language |
 

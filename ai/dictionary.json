@@ -1,0 +1,8 @@
+{
+  "_note": "Words and phrases young people use, and what they mean. Written by the young researchers. Sent to the AI with every Fact-Check, so it understands how people really write. These three are examples only: replace and grow the list.",
+  "words": [
+    { "word": "blesser", "language": "SA slang", "meaning": "An older person who gives money or gifts in return for a relationship", "note": "Can be grooming or exploitation" },
+    { "word": "sharp", "language": "SA slang", "meaning": "Okay, fine, goodbye", "note": "Friendly, not a threat" },
+    { "word": "izithombe", "language": "isiZulu", "meaning": "Pictures", "note": "\"Thumela izithombe\" means \"send pictures\"" }
+  ]
+}
