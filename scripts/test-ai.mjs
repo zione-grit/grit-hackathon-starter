@@ -4,8 +4,7 @@
 // "mustSay" and "mustNotSay". Prints a score, says what changed since the last run,
 // and saves the results in ai/results/ (a .csv to open in Excel, a .json for comparing).
 //
-// Run (in the starter folder, with the key set in the same window):
-//   $env:OPENAI_API_KEY = "the-key"
+// Run (in the starter folder, with the key in the .env file):
 //   npm.cmd run test-ai
 // Options:
 //   npm.cmd run test-ai -- --only t01,t03     only these tests
@@ -113,7 +112,7 @@ async function previousRun() {
 
 async function main() {
   if (!client) {
-    console.log("The AI is off. Set the key in this window first:  $env:OPENAI_API_KEY = \"the-key\"");
+    console.log("The AI is off. Put the key in the .env file in the starter folder:  OPENAI_API_KEY=sk-...");
     process.exit(1);
   }
   let tests = (await readJson("tests.json", { tests: [] })).tests || [];

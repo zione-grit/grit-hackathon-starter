@@ -7,6 +7,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
+// On a laptop: read the key from the .env file in this folder, if there is one.
+// .env is never uploaded to GitHub (it is in .gitignore). Online, Render's settings are used instead.
+try { process.loadEnvFile(path.join(here, ".env")); } catch { /* no .env file: fine */ }
 const PUBLIC = path.join(here, "public");
 const AI_DIR = path.join(here, "ai");
 const FACTSHEET_DIR = path.join(AI_DIR, "factsheet");

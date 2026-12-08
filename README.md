@@ -14,16 +14,11 @@ npm start
 
 Then open http://localhost:3000. Use a phone-sized browser window, or open it on a phone on the same Wi-Fi.
 
-**Fact-Check with real AI (optional):** set the event key before `npm start`:
-
-```
-set OPENAI_API_KEY=the-event-key
-npm start
-```
+**Fact-Check with real AI (optional):** copy `.env.example`, name the copy `.env`, and put the event key after `OPENAI_API_KEY=`. Then `npm start`. `.env` never goes to GitHub (it is in `.gitignore`); never send it to anyone.
 
 Without a key, or without internet, Fact-Check shows answers written in advance for the five sample posts. That is enough for most demos. Fact-Check uses OpenAI for now (model `gpt-5-mini`, change it with `set FACTCHECK_MODEL=...`). The Claude version is kept in `factcheck.js`, switched off with `//`, for later.
 
-**Testing Fact-Check automatically:** `npm.cmd run test-ai` (with the key set) runs every test in `ai/tests.json` and marks the answers. See section 11.3 of `docs/TECHNICAL.md`.
+**Testing Fact-Check automatically:** `npm.cmd run test-ai` (with the key in `.env`) runs every test in `ai/tests.json` and marks the answers. See section 11.3 of `docs/TECHNICAL.md`.
 
 ## Put it on GitHub
 

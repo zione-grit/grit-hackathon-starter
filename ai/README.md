@@ -12,7 +12,7 @@ The rules for the AI (the system prompt) and the trusted sources list are in `fa
 - Keep the fact sheet and dictionary together under about 3,000 words: they are sent with every check, and every word costs.
 - Edit them in any text editor (Notepad, VS Code) or directly on GitHub (open the file, press the pencil icon). See "Writing a new file" in `docs/TECHNICAL.md`.
 
-Run all the tests automatically with `npm.cmd run test-ai` (key set first). When a test fails, fix it in the right place, then run all the tests again:
+Run all the tests automatically with `npm.cmd run test-ai` (key in `.env` first). When a test fails, fix it in the right place, then run all the tests again:
 
 | What went wrong | Fix it in |
 |---|---|

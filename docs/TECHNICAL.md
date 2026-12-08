@@ -122,14 +122,19 @@ Open **http://localhost:3000**. Make the browser window narrow, or open it on a 
 
 ### With the real AI on your laptop
 
-Type your own key in place of `the-key`, in the same window, then start:
+Put the key in a file called `.env` in the starter folder (copy `.env.example`, rename the copy `.env`):
 
-```powershell
-$env:OPENAI_API_KEY = "the-key"
-npm.cmd start
+```
+OPENAI_API_KEY=sk-...
 ```
 
-The terminal says `Fact-Check: AI on (gpt-5-mini)`. Without the key it says `demo mode`. The key lasts only as long as that window is open. Never put it in a file in the repo.
+No spaces, no quotes. Then `npm.cmd start`. The terminal says `Fact-Check: AI on (gpt-5-mini)`. Without the key it says `demo mode`.
+
+- `.env` is in `.gitignore`, so it never goes to GitHub. Check with `git status`: `.env` must never appear in the list.
+- Never send `.env` to anyone or paste the key in chat.
+- `factcheck.js` reads `.env` when it starts, so the app and the test script both use it.
+- For a quick one-off instead, type it in the window: `$env:OPENAI_API_KEY = "the-key"`. A key typed in the window wins over the file. It lasts only as long as that window is open.
+- Online, `.env` is not used: the key goes in Render's Environment settings (section 13).
 
 ---
 
@@ -141,7 +146,7 @@ The terminal says `Fact-Check: AI on (gpt-5-mini)`. Without the key it says `dem
 
 | Name | What it does | Default |
 |---|---|---|
-| `OPENAI_API_KEY` | Switches Fact-Check AI on. Secret. | none (demo mode) |
+| `OPENAI_API_KEY` | Switches Fact-Check AI on. Secret. On a laptop it can sit in `.env`; online, in Render's settings. | none (demo mode) |
 | `FACTCHECK_MODEL` | Which OpenAI model to use | `gpt-5-mini` |
 | `FACTCHECK_PER_HOUR` | Checks allowed per person per hour | 20 |
 | `FACTCHECK_PER_DAY` | Checks allowed for everyone together per day | 300 |
@@ -671,10 +676,9 @@ What it does, for every test in `ai/tests.json`:
 4. Prints PASS or FAIL per test, what failed and why, the score, and **what changed since the last run** (tests now passing, and tests NOW FAILING).
 5. Saves the results in `ai/results/`: a `.csv` to open in Excel and show the team, and a `.json` used for the next comparison.
 
-Run it (in the starter folder):
+Run it (in the starter folder, with the key in `.env`, see section 4):
 
 ```powershell
-$env:OPENAI_API_KEY = "the-key"
 npm.cmd run test-ai
 ```
 
