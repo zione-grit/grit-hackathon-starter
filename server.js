@@ -1,6 +1,7 @@
 // GRIT hackathon starter: a tiny server for the prototype.
 // - Serves the app in ./public
-// - POST /api/factcheck asks Claude to explain a post in plain words.
+// - POST /api/factcheck asks the AI to explain a post in plain words
+//   (OpenAI for now; the Claude version is kept below, switched off with //).
 //   With no API key (or no internet) it returns the demo answers from sample-data.json.
 // Run:  npm install   then   npm start   then open http://localhost:3000
 
@@ -12,7 +13,9 @@ import { fileURLToPath } from "node:url";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(here, "public");
 const PORT = Number(process.env.PORT) || 3000;
-const MODEL = process.env.FACTCHECK_MODEL || "claude-opus-5-5";
+// OpenAI for now. Claude is kept, switched off with //, for later.
+const MODEL = process.env.FACTCHECK_MODEL || "gpt-5-mini";
+// const MODEL = process.env.FACTCHECK_MODEL || "claude-opus-5-5";
 const MAX_POST_CHARS = 2000;
 
 // Only these sources may be shown to young people. The AI must pick from this list,
@@ -69,14 +72,21 @@ const RESULT_SCHEMA = {
   additionalProperties: false,
 };
 
-// The SDK is optional: without it (or without a key) we run in demo mode.
-let client = null;
-try {
-  const { default: Anthropic } = await import("@anthropic-ai/sdk");
-  if (process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN) client = new Anthropic();
-} catch {
-  /* SDK not installed: demo mode */
-}
+// Without a key we run in demo mode.
+// OpenAI: no extra package needed, the server calls the API directly.
+const OPENAI_KEY = process.env.OPENAI_API_KEY || "";
+const client = OPENAI_KEY ? "openai" : null;
+
+// Claude (switched off for now). To switch back: remove the // from this block, from
+// aiAnswerClaude below and from the Claude MODEL line, delete the two OpenAI lines above,
+// call aiAnswerClaude in the server code, and set ANTHROPIC_API_KEY.
+// let client = null;
+// try {
+//   const { default: Anthropic } = await import("@anthropic-ai/sdk");
+//   if (process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN) client = new Anthropic();
+// } catch {
+//   /* SDK not installed: demo mode */
+// }
 
 async function demoAnswer(text) {
   const data = JSON.parse(await fs.readFile(path.join(PUBLIC, "data", "sample-data.json"), "utf8"));
@@ -93,24 +103,52 @@ async function demoAnswer(text) {
   };
 }
 
-async function aiAnswer(text) {
-  const response = await client.beta.messages.create({
-    model: MODEL,
-    max_tokens: 2000,
-    betas: ["server-side-fallback-2026-07-01"],
-    fallbacks: "default",
-    output_config: { effort: "low", format: { type: "json_schema", schema: RESULT_SCHEMA } },
-    system: SYSTEM_PROMPT,
-    messages: [{ role: "user", content: `<post>\n${text}\n</post>` }],
-  });
-  if (response.stop_reason === "refusal") throw new Error("model declined");
-  const block = response.content.find((b) => b.type === "text");
-  if (!block) throw new Error("no text in reply");
-  const result = JSON.parse(block.text);
+// Keep only sources from our trusted list, so no made-up links reach the screen.
+function cleanResult(result) {
   const allowed = new Map(TRUSTED_SOURCES.map((s) => [s.url, s]));
   result.sources = (result.sources || []).map((s) => allowed.get(s.url)).filter(Boolean);
   return { ...result, mode: "ai" };
 }
+
+// OpenAI (Responses API, structured output so the reply always has the same shape).
+async function aiAnswer(text) {
+  const r = await fetch("https://api.openai.com/v1/responses", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${OPENAI_KEY}`, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      model: MODEL,
+      instructions: SYSTEM_PROMPT,
+      input: `<post>\n${text}\n</post>`,
+      max_output_tokens: 4000,
+      store: false,
+      text: { format: { type: "json_schema", name: "fact_check", schema: RESULT_SCHEMA, strict: true } },
+    }),
+    signal: AbortSignal.timeout(60_000),
+  });
+  const data = await r.json();
+  if (!r.ok) throw new Error(`OpenAI ${r.status}: ${data.error?.message || "error"}`);
+  const message = (data.output || []).find((o) => o.type === "message");
+  const part = message?.content?.find((c) => c.type === "output_text" || c.type === "refusal");
+  if (!part || part.type === "refusal") throw new Error("model declined or gave no answer");
+  return cleanResult(JSON.parse(part.text));
+}
+
+// Claude (switched off for now).
+// async function aiAnswerClaude(text) {
+//   const response = await client.beta.messages.create({
+//     model: MODEL,
+//     max_tokens: 2000,
+//     betas: ["server-side-fallback-2026-07-01"],
+//     fallbacks: "default",
+//     output_config: { effort: "low", format: { type: "json_schema", schema: RESULT_SCHEMA } },
+//     system: SYSTEM_PROMPT,
+//     messages: [{ role: "user", content: `<post>\n${text}\n</post>` }],
+//   });
+//   if (response.stop_reason === "refusal") throw new Error("model declined");
+//   const block = response.content.find((b) => b.type === "text");
+//   if (!block) throw new Error("no text in reply");
+//   return cleanResult(JSON.parse(block.text));
+// }
 
 async function readBody(req) {
   let body = "";

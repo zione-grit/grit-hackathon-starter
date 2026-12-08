@@ -17,11 +17,11 @@ Then open http://localhost:3000. Use a phone-sized browser window, or open it on
 **Fact-Check with real AI (optional):** set the event key before `npm start`:
 
 ```
-set ANTHROPIC_API_KEY=the-event-key
+set OPENAI_API_KEY=the-event-key
 npm start
 ```
 
-Without a key, or without internet, Fact-Check shows answers written in advance for the five sample posts. That is enough for most demos. To pick a cheaper model, also `set FACTCHECK_MODEL=claude-haiku-5-5`.
+Without a key, or without internet, Fact-Check shows answers written in advance for the five sample posts. That is enough for most demos. Fact-Check uses OpenAI for now (model `gpt-5-mini`, change it with `set FACTCHECK_MODEL=...`). The Claude version is kept in `server.js`, switched off with `//`, for later.
 
 ## Put it on GitHub
 
@@ -44,7 +44,7 @@ git push -u origin main
 The app has a small server (for Fact-Check), so Render is the simplest host.
 
 1. On render.com, sign in with GitHub, then **New > Blueprint** and pick the repo. Render reads `render.yaml`.
-2. It asks for `ANTHROPIC_API_KEY`. Paste the event key, or leave it empty to run in demo mode.
+2. It asks for `OPENAI_API_KEY`. Paste the event key, or leave it empty to run in demo mode.
 3. Wait for the build, then open the `onrender.com` link.
 
 The free plan goes to sleep after about 15 minutes without visitors, and the first visit then takes up to a minute. Open the link a few minutes before you present.
