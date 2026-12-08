@@ -1,6 +1,6 @@
 # GRIT Youth-Led Hackathon starter
 
-A clickable prototype for the Johannesburg hackathon, 8 to 11 December 2026. Teams build on this. It is **not a live app**: all data is fake, nothing is sent to anyone, the panic button is a demo.
+A clickable prototype for the Johannesburg hackathon, 9 to 11 December 2026, UniPOD. Teams build on this. It is **not a live app**: all data is fake, nothing is sent to anyone, the panic button is a demo.
 
 ## Run it
 
@@ -88,3 +88,5 @@ Try it: in Social Space, post "he will leak my nudes" (goes to the adult queue, 
 3. `docs/03-prep-plan.md`
 4. `docs/04-safety-and-ethics-rules.md`
 5. `docs/05-showcase-guide.md`
+6. `docs/06-ai-track-programme.md`
+7. `docs/07-expert-meeting-8-dec.md`

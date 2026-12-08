@@ -1,5 +1,7 @@
 # Preparation plan: 1 to 8 December 2026
 
+> Older plan. GRIT's "Briefing for Technical Experts" (9 to 11 December, UniPOD) and docs/07 now set the teams, times and roles.
+
 Goal: walk in on 8 December with a starter that already runs, fake data, clear rules and clear roles, so nobody has to build live under pressure.
 
 ## Roles (names to fill in by Thursday 3 Dec)

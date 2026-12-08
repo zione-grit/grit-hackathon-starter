@@ -13,11 +13,11 @@ Everyone at the event agrees to these: young people, experts, staff and guests.
 **5. AI tools.** Use only the event AI key in the starter. Never paste real personal information into any AI tool, including ChatGPT or Claude on your own phone. AI answers can be wrong. Check them and show where they went wrong.
 
 **6. If a young person tells you about harm.** This can happen when we talk about online abuse.
-- Listen. Stay calm. Do not ask for details or proof.
-- Do not promise to keep it secret. Say you want to get them help.
-- Fetch the safeguarding lead straight away (name: ____________, phone: ____________).
-- Do not write it down in the project, post it, or tell the team.
-- If someone is in danger right now, the safeguarding lead calls for help.
+- Listen calmly and take them seriously. Do not ask probing questions or investigate.
+- Do not promise to keep it secret. Explain that you will share it with someone at GRIT who can help.
+- Tell the GRIT safeguarding lead or your team's facilitator straight away (name: ____________, phone: ____________), and write down what was said in the young person's words, for the safeguarding lead only.
+- Never put it in the project, a post, a slide or the team chat.
+- Do not contact parents, schools, police or anyone else yourself. GRIT follows its safeguarding protocol and its reporting duties under South African law.
 - Helplines anyone can use: **Childline 116** (free, 24 hours) and the **GBV Command Centre 0800 428 428**.
 
 A disclosure always gets help. No one is in trouble for speaking up.
