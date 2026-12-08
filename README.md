@@ -90,3 +90,5 @@ Try it: in Social Space, post "he will leak my nudes" (goes to the adult queue, 
 5. `docs/05-showcase-guide.md`
 6. `docs/06-ai-track-programme.md`
 7. `docs/07-expert-meeting-8-dec.md`
+
+**Technical documentation:** `docs/TECHNICAL.md` (how it is built, every file, running, deploying, working together with Git, testing, troubleshooting).

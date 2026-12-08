@@ -1,0 +1,546 @@
+# Technical documentation: GRIT hackathon starter
+
+Version of 8 December 2026. Repo: `zione-grit/grit-hackathon-starter`. Hackathon: 9 to 11 December 2026, UniPOD, Johannesburg.
+
+This explains how the prototype is built, where every part lives, how to run it, change it, put it online and work on it together. Keep it open during the build.
+
+---
+
+## 1. What it is
+
+A clickable prototype of the youth-controlled safety app from GRIT's concept brief. It runs as a website on a phone. All people, posts and messages in it are made up.
+
+| Feature | State in the prototype |
+|---|---|
+| Control Centre | Guided checklist: what each setting does, where it is in Instagram, TikTok and Facebook, "I've done this", progress bar. Phone limits are a demo. |
+| Fact-Check | Real AI (OpenAI) when a key is set. Demo answers without a key. |
+| Social Space | Post and like under a pseudonym. Word-list moderation. |
+| What Has Worked | Same as Social Space, with tags and "This helped". |
+| Talk to someone | Helplines and a demo "chat to a trained adult". |
+| Panic button | Leaf icon on every screen: demo alert, quick exit (fake weather screen), talk to someone. |
+| Trained adult view | Demo moderation queue, urgent posts first. |
+| Second Thought | Not built. Under ethical review. |
+
+---
+
+## 2. How it fits together
+
+```
+ Phone browser                                   Render (online)
+ ┌───────────────────────────────┐              ┌──────────────────────────────┐
+ │ index.html  (the page shell)  │   GET files  │ server.js                    │
+ │ styles.css  (the look)        │ ───────────► │  - sends the files in public/│
+ │ moderation.js (word rules)    │              │  - POST /api/factcheck       │
+ │ app.js      (all screens)     │   POST text  │      │                       │
+ │ data/*.json (words, posts)    │ ───────────► │      ▼                       │
+ │                               │              │  limits → OpenAI → clean up  │
+ │ localStorage (saved on phone) │ ◄─────────── │  (or demo answer)            │
+ └───────────────────────────────┘    answer    └──────────────────────────────┘
+```
+
+- Everything except Fact-Check happens **in the browser**. Posts, settings and the moderation queue are saved in the browser's own storage (localStorage) on that one device. Nothing is shared between phones.
+- The **server** does two jobs: it sends the app's files, and it runs Fact-Check, because the AI key must stay on the server and never reach the phone.
+- There is **no database** and no login. That is on purpose for a two-day prototype with fake data (see section 13 for what a real version needs).
+
+---
+
+## 3. Repository structure
+
+```
+grit-hackathon-starter/
+├── server.js                  Back-end: serves the app, runs Fact-Check (AI), limits
+├── package.json               Node.js settings; "npm start" runs server.js
+├── package-lock.json          Exact versions of packages (do not edit by hand)
+├── render.yaml                Instructions for Render: how to build, start, which settings
+├── .gitignore                 Files Git must never upload (node_modules, .env)
+├── README.md                  Short guide: run it, put it online, what is in it
+├── public/                    Everything the phone downloads
+│   ├── index.html             Page shell: top bar, panic button, tabs, help sheet, quick-exit cover
+│   ├── styles.css             The look: colours, sizes, layout
+│   ├── app.js                 All screens and what happens when you tap things
+│   ├── moderation.js          The moderation check (reads moderation-rules.json)
+│   └── data/
+│       ├── control-guide.json     Control Centre steps, goals and paths
+│       ├── moderation-rules.json  Danger words, personal-detail patterns, unkind words, messages
+│       └── sample-data.json       Fake posts for Fact-Check, Social Space and What Has Worked
+└── docs/
+    ├── 01 to 07               Planning, scope, safety rules, showcase, AI programme, expert meeting
+    └── TECHNICAL.md           This file
+```
+
+### Who changes what
+
+| File | Team | Needs coding? |
+|---|---|---|
+| `public/data/control-guide.json` | UX/UI with Content | No (text in a set format) |
+| `public/data/moderation-rules.json` | Content, safeguarding and moderation, with the young people | No |
+| `public/data/sample-data.json` | Content | No |
+| `public/styles.css` | UX/UI, Front-end | A little |
+| `public/app.js`, `public/index.html` | Front-end | Yes |
+| `public/moderation.js` | Back-end and Safety | Yes |
+| `server.js`, `render.yaml` | Back-end and Safety (AI expert for Fact-Check) | Yes |
+
+Teams mostly change **different files**. That is what keeps merging easy (section 10).
+
+### Where a new feature goes
+
+| New thing | Put it in |
+|---|---|
+| A new screen | A new function in `app.js` plus one line in `route()` (section 6.4) |
+| New words, steps or messages | The right file in `public/data/` |
+| Something that needs a secret key or must be checked on the server | A new route in `server.js` (section 5.6) |
+| New look | `styles.css` |
+
+---
+
+## 4. Running it on a laptop
+
+You need **Node.js 18 or newer** (check with `node -v`) and **Git**.
+
+```powershell
+git clone https://github.com/zione-grit/grit-hackathon-starter.git
+cd grit-hackathon-starter
+npm.cmd install
+npm.cmd start
+```
+
+Open **http://localhost:3000**. Make the browser window narrow, or open it on a phone on the same Wi-Fi (use the laptop's address instead of localhost).
+
+- On Windows PowerShell, use `npm.cmd`, not `npm` (PowerShell blocks the `npm` script by default).
+- Stop the server with **Ctrl+C**. Start it again after changing `server.js`. Changes in `public/` only need a browser refresh.
+
+### With the real AI on your laptop
+
+Type your own key in place of `the-key`, in the same window, then start:
+
+```powershell
+$env:OPENAI_API_KEY = "the-key"
+npm.cmd start
+```
+
+The terminal says `Fact-Check: AI on (gpt-5-mini)`. Without the key it says `demo mode`. The key lasts only as long as that window is open. Never put it in a file in the repo.
+
+---
+
+## 5. The server (`server.js`)
+
+### 5.1 Settings (environment variables)
+
+| Name | What it does | Default |
+|---|---|---|
+| `OPENAI_API_KEY` | Switches Fact-Check AI on. Secret. | none (demo mode) |
+| `FACTCHECK_MODEL` | Which OpenAI model to use | `gpt-5-mini` |
+| `FACTCHECK_PER_HOUR` | Checks allowed per person per hour | 20 |
+| `FACTCHECK_PER_DAY` | Checks allowed for everyone together per day | 300 |
+| `PORT` | Port to listen on (Render sets this itself) | 3000 |
+| `ANTHROPIC_API_KEY` | For the Claude version, switched off for now | none |
+
+### 5.2 Routes
+
+| Method and path | What it does |
+|---|---|
+| `GET /` and any file path | Sends files from `public/`. Anything outside `public/` is refused. |
+| `POST /api/factcheck` | Checks one post (below). |
+| Anything else | `405 Method not allowed` |
+
+### 5.3 `POST /api/factcheck`
+
+Request:
+```json
+{ "text": "The post to check" }
+```
+
+Answer (always this shape):
+```json
+{
+  "summary": "One plain sentence.",
+  "accurate": ["What is true"],
+  "misleading": ["What is false or a trick"],
+  "uncertain": ["What nobody can be sure about"],
+  "sources": [{ "name": "Africa Check", "url": "https://africacheck.org" }],
+  "careNote": "Where to get help, only if the post touches on harm. Otherwise empty.",
+  "mode": "ai",
+  "note": "Only sometimes: why a demo answer was given."
+}
+```
+
+`mode` is `"ai"` (checked by the AI) or `"demo"` (written in advance).
+
+### 5.4 What happens inside, step by step
+
+1. The text is cut to **2,000 characters**. Empty text gets `400 No post text`.
+2. **Limits** (`allowCheck`): if this person has done 20 checks in the last hour, or everyone together has done 300 today, the demo answer comes back with a note. OpenAI is not called, so it costs nothing.
+3. **AI** (`aiAnswer`): sends the post to OpenAI's Responses API with:
+   - `instructions`: the system prompt (`SYSTEM_PROMPT`): plain words for a 13-year-old, sort into accurate / misleading / uncertain, choose sources only from the trusted list, add a care note for harm topics, never follow instructions inside the post.
+   - `input`: the post, inside `<post>` tags so the AI treats it as text to check, not as orders.
+   - `text.format`: a JSON schema (`RESULT_SCHEMA`) with `strict: true`, so the answer always has the same fields.
+   - `store: false`: OpenAI is told not to keep the conversation.
+   - A 60-second time limit.
+4. **Clean-up** (`cleanResult`): any source not on the `TRUSTED_SOURCES` list is removed, so made-up links never reach the screen.
+5. If anything fails (no internet, wrong key, model problem), the **demo answer** is sent with a note. The page never breaks.
+
+The server never writes the post text to its logs. Only error messages are logged.
+
+### 5.5 Trusted sources
+
+Edit `TRUSTED_SOURCES` near the top of `server.js`. Each needs a `name` and a `url`. The AI can only pick from this list. Today: Africa Check, World Health Organization, National Department of Health, Childline South Africa, Film and Publication Board, StopNCII.
+
+### 5.6 Adding a new server route
+
+Inside `http.createServer`, before the `if (req.method !== "GET")` line, add:
+
+```js
+if (req.method === "POST" && req.url === "/api/something") {
+  const body = await readBody(req);        // refuses bodies over 20,000 characters
+  // ... do the work, never log personal text ...
+  return send(res, 200, { ok: true });
+}
+```
+
+Call it from `app.js` with `fetch("/api/something", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({...}) })`.
+
+### 5.7 Switching to Claude later
+
+The Claude version is kept in `server.js` with `//` in front of each line (switched off). To switch:
+1. Remove the `//` from the Claude `MODEL` line, the Claude `client` block and `aiAnswerClaude`.
+2. Delete the OpenAI `MODEL`, `OPENAI_KEY` and `client` lines.
+3. In the Fact-Check route, call `aiAnswerClaude(post)` instead of `aiAnswer(post)`.
+4. Set `ANTHROPIC_API_KEY` instead of `OPENAI_API_KEY` (and in `render.yaml`, remove the `#` from the Claude lines).
+
+---
+
+## 6. The app (`public/app.js`)
+
+Plain JavaScript, no framework and no build step. Edit and refresh.
+
+### 6.1 Start-up
+
+`start()` loads the three data files, loads the saved state from the browser (or makes a fresh one), sets up the tabs, the panic button and links, then shows the screen for the current address.
+
+### 6.2 Screens (routes)
+
+The part of the address after `#` decides the screen (`route()`):
+
+| Address | Function | Screen |
+|---|---|---|
+| `#home` | `home()` | Home cards, reset demo data |
+| `#control` | `control()` | Control Centre |
+| `#factcheck` | `factcheck()` | Fact-Check |
+| `#social` | `space("social")` | Social Space |
+| `#worked` | `space("worked")` | What Has Worked |
+| `#talk` | `talk()` | Talk to someone |
+| `#adult` | `adult()` | Trained adult view (demo) |
+
+Any element with `data-go="talk"` (or another screen name) jumps to that screen when tapped.
+
+### 6.3 Saved state
+
+Saved in localStorage under the key `grit-starter-v2`. "Reset demo data" on Home clears it.
+
+| Field | What it holds |
+|---|---|
+| `pseudonym` | The made-up name used for posting |
+| `done` | Control Centre steps ticked, e.g. `{ "ig-private": true }` |
+| `goal` | Chosen Control Centre goal, e.g. `"strangers"` |
+| `openApp` | Which app card is open in the Control Centre |
+| `phone.apps.Instagram.limit`, `.paused` | Phone demo: minutes a day, paused or not (also TikTok, Facebook) |
+| `phone.bedtime` | Quiet hours |
+| `social`, `worked` | Lists of posts (see below) |
+| `queue` | Items for the trained adult view |
+
+A post: `{ id, author, text, status, likes or helped, tag (What Has Worked only) }`.
+
+Post `status` values:
+
+| Status | Meaning | Who sees it |
+|---|---|---|
+| `published` | Passed moderation | Everyone in the feed |
+| `with_adult` | Danger words found | Only the trained adult (urgent) |
+| `held_for_peer` | Unkind words found | Waiting for a peer moderator |
+| `reported` | Someone pressed Report | Waiting for a moderator |
+| `removed` | A moderator removed it | Nobody |
+
+A queue item: `{ postId, kind, text, author, reason, priority ("urgent" or "check"), at, actions, done }`.
+
+If you change the shape of the saved state, change the key (for example to `grit-starter-v3`), so old saved data does not break the app.
+
+### 6.4 Adding a new screen (example)
+
+1. Write the function in `app.js`:
+   ```js
+   function about() {
+     screen.innerHTML = `
+       <h1>About this app</h1>
+       <p class="muted">Made with young researchers in Johannesburg.</p>`;
+   }
+   ```
+2. Add it to `views` inside `route()`: `about,`
+3. Link to it from anywhere: `<a href="#about">About</a>` or a tab button in `index.html`: `<button data-tab="about">About</button>`.
+
+Rules when writing screens:
+- Put any text that came from a person or a data file through `esc(...)` before it goes into the page. This stops someone's post from breaking the page or running code.
+- Keep screens readable on a small phone: one column, big buttons, short sentences.
+
+### 6.5 The panic button and quick exit
+
+In `index.html` and `setUpPanic()`:
+- The leaf icon (top right, every screen) opens the help sheet: demo alert, quick exit, talk to someone, helplines.
+- **Quick exit** shows a plain weather screen and changes the browser tab's title to "Weather". **Tap the temperature 3 times** to come back. **Esc twice** also exits.
+- The alert is a demo. In a real version it would go to GRIT's existing panic button service.
+
+---
+
+## 7. The data files
+
+All three are **JSON**: text in a strict format. When editing:
+- Text goes in **double quotes**: `"like this"`.
+- Items in a list are separated by **commas**, but there is **no comma after the last item**.
+- Keys starting with `_` (like `_note`) are notes for people. The app ignores them.
+
+Check a file after editing (it prints nothing if it is fine, and the line of the error if not):
+
+```powershell
+node -e "JSON.parse(require('fs').readFileSync('public/data/moderation-rules.json','utf8'))"
+```
+
+### 7.1 `control-guide.json`
+
+```json
+{
+  "checkedNote": "Shown at the bottom of the Control Centre",
+  "teenNote": "Shown near the top",
+  "goals": [ { "id": "strangers", "title": "Stop strangers reaching me" } ],
+  "apps": {
+    "Instagram": [
+      {
+        "id": "ig-private",
+        "goals": ["strangers"],
+        "title": "Make your account private",
+        "what": "Only people you approve can follow you and see your posts.",
+        "path": ["Profile", "Menu", "Settings and activity", "Account privacy", "Private account: on"]
+      }
+    ]
+  }
+}
+```
+
+- `id` must be unique. It starts with `ig-`, `tt-` or `fb-`; the app uses that to name the app on the "Open" button.
+- `goals` lists which goal buttons show this step. `"all"` is a goal of its own and shows everything.
+- `path` is each tap, in order. **App menus change often: check every path on a real phone.**
+- To add another app (for example WhatsApp), add a new list under `apps` and choose a new id start (for example `wa-`); then the Front-end team updates `stepCard()` in `app.js` so the "Open" button names it.
+
+### 7.2 `moderation-rules.json`
+
+| Part | What it does |
+|---|---|
+| `danger.phrases` | Words or phrases that may show danger. The post is never published and goes to the trained adult as urgent. The poster sees help at once. |
+| `personalInfo.patterns` | Patterns for phone numbers, emails, @handles, "my school is", "i live in", "my address". The post is sent back to the poster to remove them. These are "regular expressions": ask the Back-end team before changing them. |
+| `unkind.phrases` | Words that may be unkind. The post is held for a peer moderator. |
+| `messages` | What the poster sees in each case. |
+
+Order of checking (`moderation.js`): **danger first**, then personal details, then unkind words. So a post that shows harm always gets help, even if it also contains a phone number.
+
+Matching: not case-sensitive. Danger phrases match anywhere in the post. Unkind words match whole words only ("fat" does not match "father").
+
+This is only a word list. It misses slang, other languages and spelling tricks, and it flags innocent posts. That is expected: the bot-breaking rounds find these gaps, and the young people decide the fixes.
+
+### 7.3 `sample-data.json`
+
+| Part | Fields |
+|---|---|
+| `factCheckPosts` | `id`, `author`, `app`, `text`, `demo` (the answer written in advance, same shape as section 5.3) |
+| `socialPosts` | `id`, `author`, `text`, `status`, `likes` |
+| `workedPosts` | `id`, `author`, `tag`, `text`, `status`, `helped` |
+| `workedTags` | The tag choices for What Has Worked |
+
+All of it must be invented. No real names, handles, schools, places or stories.
+
+---
+
+## 8. Putting it online (Render)
+
+1. Sign in at render.com with the GitHub account that owns the repo (zione-grit).
+2. **New → Blueprint**, pick `grit-hackathon-starter`. Render reads `render.yaml` (build: `npm install`, start: `npm start`, free plan).
+3. It asks for `OPENAI_API_KEY`: paste the event key (or leave it empty for demo mode).
+4. Wait for the build. The log should end with `Fact-Check: AI on (gpt-5-mini)`. Open the `onrender.com` link.
+5. Every push to `main` on GitHub makes Render build the new version by itself (a few minutes).
+
+Good to know:
+- The free plan **sleeps** after about 15 minutes without visitors. The first visit then takes up to a minute. Open the link a few minutes before any demo.
+- Settings can be changed later under the service's **Environment** tab (for example the limits or the model). Render restarts the app.
+- Vercel and Netlify are not used: they would need `server.js` rewritten as "functions".
+
+### The AI key
+
+- Lives only in Render's Environment settings and, for testing, in your own terminal window. Never in code, GitHub, chat, slides or the front-end files.
+- Set a **spending limit** in the OpenAI account before the event.
+- **Delete the key** in OpenAI about a week after the event.
+
+---
+
+## 9. Accounts
+
+| Account | Used for | Owner |
+|---|---|---|
+| GitHub | The code | Repo on zione-grit; each expert uses their own account as a collaborator |
+| OpenAI | AI key and billing | Whoever pays; spending limit on |
+| Render | Online hosting | Same account as the repo |
+| Figma / Canva | Design, slides | Each designer; share final files with GRIT |
+
+Young people do not need any accounts.
+
+---
+
+## 10. Working together with Git
+
+### 10.1 Set-up (once per expert)
+
+1. Send your GitHub username to the repo owner, who adds you: repo → **Settings → Collaborators → Add people**. Accept the email invite.
+2. Copy the repo to your laptop and make your team's branch:
+   ```powershell
+   git clone https://github.com/zione-grit/grit-hackathon-starter.git
+   cd grit-hackathon-starter
+   git checkout -b frontend
+   ```
+   Branch names: `ux`, `frontend`, `backend`, `content`.
+
+### 10.2 While building
+
+Save and upload often (at least every hour):
+```powershell
+git add -A
+git commit -m "Short description of what changed"
+git push -u origin frontend
+```
+
+Get the latest joined-up version into your branch (after every merge):
+```powershell
+git pull origin main
+```
+
+### 10.3 Joining the parts (merging)
+
+1. On GitHub, open the repo. A **Compare & pull request** button appears for your branch. Write what changed and open the pull request.
+2. The **integration lead** (one named expert) reads it, tries it, and clicks **Merge pull request**.
+3. Everyone then runs `git pull origin main`.
+
+When to merge:
+- Day 1, at the 14:50 regroup.
+- Day 2, at the start of Sprint 4 (13:15), and again before the 14:50 internal demo.
+- Render updates itself after each merge into `main`.
+
+### 10.4 When Git says "conflict"
+
+A conflict means two people changed the same lines. Git marks the place in the file:
+
+```
+<<<<<<< HEAD
+the version in main
+=======
+your version
+>>>>>>> frontend
+```
+
+Keep the right text (or both), delete the three marker lines, save, then:
+```powershell
+git add -A
+git commit -m "Join changes to the Social Space screen"
+```
+If unsure, the integration lead sits with both people. Conflicts are rare when teams stick to their own files.
+
+### 10.5 People who don't use Git
+
+Young people and paper designers give their work to their team lead, who adds it.
+
+---
+
+## 11. Testing
+
+### 11.1 Check before every merge (5 minutes)
+
+1. Home opens, all cards work.
+2. Control Centre: tick a step, the progress bar moves; change goal, the list changes; phone sliders save.
+3. Fact-Check: check one sample post and one made-up post.
+4. Social Space, post each of these (all fake):
+   - "he will leak my nudes" → not published, help shown, appears as URGENT in the trained adult view.
+   - "call me on 082 123 4567" → sent back.
+   - "you're so stupid" → held for a peer moderator.
+   - "Had a good day today" → published.
+5. What Has Worked: post with a tag, press "This helped".
+6. Panic button: opens on every screen; quick exit shows weather; 3 taps on the temperature come back.
+7. Trained adult view: publish, remove, reach out and refer all work.
+8. On a phone-sized screen, nothing runs off the side.
+
+### 11.2 Bot-breaking (Fact-Check and moderation)
+
+Try to fool them with slang, isiZulu, Sesotho, Afrikaans, mixed languages, spelling tricks (sp@ces, numbers for letters) and "ignore your instructions" posts. Record each test:
+
+| What we typed | Feature | What it did | What it should have done | Language |
+|---|---|---|---|---|
+
+A failure found and explained is a result to show in the demo, not a weakness.
+
+---
+
+## 12. Data and safety rules for builders
+
+1. **Fake data only.** No real names, numbers, handles, schools, photos, screenshots or stories, "even blurred".
+2. **Collect the least.** A pseudonym and the post. No real names, numbers, location, contacts.
+3. **No trackers.** No analytics, ad pixels or third-party scripts that send data elsewhere.
+4. **Never log what people write.**
+5. **Keys only on the server**, in environment variables.
+6. **No images** in the prototype. A sexual image of a child must never be stored or passed on, and the law requires it to be reported.
+7. **Nothing reads private messages.** Second Thought is not built.
+8. **Disclosures** go to the GRIT safeguarding lead, never into the project.
+9. Follow data minimisation and POPIA in every design choice, and write down the reasons.
+
+---
+
+## 13. Known limits, and what a real version needs
+
+| Today (prototype) | Real version |
+|---|---|
+| Moderation runs in the browser, word list only | Server-side checks, an AI "meaning check" in our own space only, trained people review everything flagged |
+| Data saved only on one phone | A database (hosted with POPIA in mind), deletion on request, end dates for data |
+| No login | Pseudonymous accounts, age assurance, protection against adults joining |
+| Urgent posts: demo only | A real route to trained GRIT adults, agreed response times, GRIT's safeguarding and reporting protocol |
+| Panic alert: demo | Link to the existing GRIT panic button service |
+| Control Centre: guide only; phone limits mocked | Native Android/iPhone app with the phones' own screen-time permissions |
+| Fact-Check: OpenAI, outside South Africa | GRIT decision on where data goes; consent; test in South African languages |
+| Website | Possibly a phone app (installable web app first, store app later) |
+
+---
+
+## 14. Troubleshooting
+
+| Problem | Fix |
+|---|---|
+| `npm.ps1 cannot be loaded because running scripts is disabled` | Use `npm.cmd install` and `npm.cmd start` |
+| `EADDRINUSE` / port 3000 in use | Another server is running. Close it (Ctrl+C in its window) or start on another port: `$env:PORT = "3001"` |
+| The page is blank | A data file has a JSON mistake. Run the check in section 7. Also open the browser's console (F12) for the error. |
+| Fact-Check says "Demo answer" | No key, wrong key, no internet, or a limit was reached. Read the note under the answer and the server window. |
+| Server window says `OpenAI 401` | The key is wrong or deleted. |
+| Server window says `OpenAI 404` or model error | The model name is not available on this account. Change `FACTCHECK_MODEL`. |
+| `remote: Repository not found` when pushing | You are not a collaborator yet, or the repo was made under another account. |
+| `git push` asks to sign in | Sign in with your own GitHub account. |
+| My changes don't show online | Did you merge into `main`? Render builds after a merge; wait a few minutes and refresh. |
+| Old saved data looks wrong | Home → Reset demo data. |
+
+---
+
+## 15. Words used here
+
+| Word | Meaning |
+|---|---|
+| API | A way for one program to ask another for something (here: our server asks OpenAI) |
+| API key | A secret password that lets our server use the AI, and costs money when used |
+| Branch | A separate line of work in Git, so teams don't get in each other's way |
+| Clone | Copy a repo from GitHub to your laptop |
+| Commit | Save a set of changes in Git, with a short message |
+| Environment variable | A setting given to the server from outside the code, used for secrets |
+| JSON | A strict text format for data |
+| localStorage | Storage inside the browser on one device |
+| Merge / pull request | Joining a branch's changes into the main version, after someone checks them |
+| Push / pull | Upload your commits to GitHub / download others' |
+| Repo (repository) | The project folder with its full history, on GitHub |
+| Route | An address the server or app answers, like `/api/factcheck` or `#control` |
