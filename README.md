@@ -8,13 +8,14 @@ A working first version (MVP) of the app designed with young researchers in Joha
 |---|---|
 | **Home** | A made-up name (never a real one), links to everything, "Your conversations" when a trained adult has replied. |
 | **Control Centre** | 26 steps to safety settings in Instagram, TikTok, Facebook and WhatsApp, by goal ("Stop strangers reaching me"…), with the exact taps and a progress bar. **On your phone:** a plan for time limits, pausing apps and quiet hours, with the steps for Android and iPhone. Our app can't change other apps or the phone, so the young person switches each setting. |
-| **Fact-Check** | Paste a post, or add a screenshot, voice note or short video. Plain words on what's accurate, misleading or not sure, sources only from the trusted list, and a help note on harm topics. Without the AI key, the sample posts still have answers. |
+| **Fact-Check** | One box: paste a post and add screenshots (up to 6), a voice note or a short video. "Add another post" checks up to 5 posts at once, each on its own. Plain words on what's accurate, misleading or not sure, sources only from the trusted list, and a help note on harm topics. Without the AI key, the sample posts still have answers. |
 | **Second Thought** | The young person pastes a message they're about to send, or one they got, and gets a second opinion. Nothing reads their messages; the text isn't kept. GRIT is still reviewing this feature. |
 | **Social Space** | Shared posts under made-up names. Every post is checked on the server first: danger goes to a trained adult (not shown), personal details are sent back, unkind words are held for a check. Like and report. |
 | **What Has Worked** | The same, with topics, writing prompts, filter and search. |
 | **Guides** | The 10 topic guides (sextortion, scams, bullying, fake news, HIV myths…). Fact-Check uses the same files. |
 | **Talk to someone** | The young person writes to a trained adult at GRIT and chats in the app. Only their phone has the code to see the conversation. Help numbers, tap to call. |
 | **Panic button** (leaf, top right) | Alert a trained adult (goes straight to the dashboard as urgent), quick exit (a weather screen; tap the temperature 3 times to come back), help numbers. |
+| **Language** (top of the screen) | English plus 10 South African languages. The AI translates the app's words once and saves them for everyone; each is marked for checking by young people who speak the language. Posts and messages people write are never translated, and the adults' page stays in English. Shows only when the AI key is set. |
 | **Trained adults** (`#adult`) | Log in. One shared list: urgent first. For each request: who reached out and when, **who took it** and when, the conversation, and **who marked it done**, when and how (outcome). Take, give back, take over, reply, mark done, publish or remove checked posts. Refreshes every 15 seconds. |
 
 Young people only ever see "a trained adult", never a name.

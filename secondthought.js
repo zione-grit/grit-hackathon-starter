@@ -51,7 +51,7 @@ async function ruleCheck(text) {
   if (mod.status === "sent_back") { bump("careful"); points.push("It has personal details (like a number, school or address). Think about who could see them."); }
   if (mod.status === "held") { bump("careful"); points.push("Some words may hurt the person reading it."); }
   for (const [re, v, why] of RISKS) if (re.test(text)) { bump(v); if (!points.includes(why)) points.push(why); }
-  const summary = { ok: "Nothing worrying stood out. Trust your gut too.", careful: "Take a moment before you send or answer this.", stop: "Please stop and think before you go further with this." }[verdict];
+  const summary = { ok: "Nothing worrying stood out.", careful: "Take a moment before you send or answer this.", stop: "Please stop and think before you go further with this." }[verdict];
   return {
     verdict, summary, points: points.slice(0, 3), tryInstead: "",
     careNote: verdict === "stop" ? "If someone is pressuring or threatening you, it's not your fault. Childline 116 is free, 24 hours, or use Talk to someone." : "",

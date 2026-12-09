@@ -10,7 +10,7 @@
   "factCheck": {
     "intro": "Share or paste a post to check it. We never read your feed or your messages.",
     "aiWarning": "Checked by AI. AI can be wrong.",
-    "uploadWarning": "Made-up posts only. Crop out names and faces. Never add nude or sexual pictures of anyone.",
+    "uploadWarning": "Crop out names and faces. Never add nude or sexual pictures of anyone.",
     "heard": "What we heard (written by a machine, so it may have mistakes)"
   },
   "fixedReplies": {

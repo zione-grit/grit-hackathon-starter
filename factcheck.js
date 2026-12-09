@@ -22,7 +22,7 @@ export const MAX_POST_CHARS = 2000;
 // Pictures (a screenshot, or still frames the phone takes from a video) go to the same model.
 // Sound (a voice note, or a video's sound) is first turned into words by a transcription model.
 export const TRANSCRIBE_MODEL = process.env.TRANSCRIBE_MODEL || "gpt-4o-mini-transcribe";
-export const MAX_IMAGES = 4;                     // pictures per check
+export const MAX_IMAGES = 6;                     // pictures per check
 export const MAX_SOUND_BYTES = 20 * 1024 * 1024; // voice note or video file: 20 MB
 export const MAX_BODY_BYTES = 32 * 1024 * 1024;  // whole request, with the file inside
 
@@ -141,7 +141,7 @@ export async function demoAnswer(text) {
   const match = await findDemo(text);
   if (match) return match;
   return {
-    summary: "We can't check new posts right now. Try one of the sample posts, or check it on Africa Check.",
+    summary: "We can't check new posts right now. Try one of the examples, or check it on Africa Check.",
     accurate: [],
     misleading: [],
     uncertain: [],

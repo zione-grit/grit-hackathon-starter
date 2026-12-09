@@ -11,12 +11,15 @@
 <body>
   <div class="phone">
     <header class="top">
-      <span class="brand" id="brand">Safe Space</span>
+      <span class="brand ugc" id="brand">Safe Space</span>
+      <select id="lang" class="lang" aria-label="Language" hidden></select>
       <!-- Discreet panic button: looks like a small leaf icon, on every screen -->
       <button class="panic" id="panicBtn" aria-label="Help or quick exit">
         <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M5 19c8 0 14-6 14-14-8 0-14 6-14 14zm0 0 7-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
       </button>
     </header>
+
+    <p id="langNote" class="lang-note" hidden><span class="ok">Translated by AI. Young people who speak this language will check it.</span><span class="err">Translation isn't available right now.</span></p>
 
     <main id="screen" tabindex="-1"></main>
 

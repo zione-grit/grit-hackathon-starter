@@ -44,6 +44,100 @@ async function start() {
   });
   setUpPanic();
   route();
+  setUpLanguage();
+}
+
+// ---------- Language ----------
+// The young person picks a language at the top. Every word on screen is translated by AI
+// (saved on the server, so each sentence is translated once for everyone), and young people
+// who speak the language can check the translations later.
+// Never translated: what people write (posts, messages), marked class="ugc", and the adults' page.
+let langReady = false, trTimer = null, trBusy = false, trAgain = false;
+const trCache = {};
+const shownText = new WeakMap();  // text node -> { en, shown }
+const shownAttr = new WeakMap();  // element -> { attribute: { en, shown } }
+const NO_TRANSLATE = "script, style, textarea, select, .ugc";
+
+async function setUpLanguage() {
+  const sel = document.getElementById("lang");
+  try {
+    const r = await api("GET", "/api/languages");
+    langReady = r.ready;
+    sel.innerHTML = `<option value="en">English</option>` + Object.entries(r.languages).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join("");
+  } catch { /* no languages: English only */ }
+  if (!langReady) return;
+  sel.hidden = false;
+  sel.value = state.lang || "en";
+  sel.onchange = () => { state.lang = sel.value; save(); applyLanguage(); };
+  new MutationObserver(() => { clearTimeout(trTimer); trTimer = setTimeout(applyLanguage, 120); })
+    .observe(document.querySelector(".phone"), { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["placeholder", "aria-label"] });
+  applyLanguage();
+}
+
+function translatable() {
+  const root = document.querySelector(".phone"), items = [];
+  const hasWords = (s) => /\p{L}/u.test(s);
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let n; (n = walker.nextNode());) {
+    if (n.parentElement.closest(NO_TRANSLATE)) continue;
+    let rec = shownText.get(n);
+    if (!rec || n.nodeValue !== rec.shown) { rec = { en: n.nodeValue, shown: n.nodeValue }; shownText.set(n, rec); }
+    const core = rec.en.trim();
+    if (!hasWords(core)) continue;
+    items.push({ core, apply: (t) => {
+      if (n.nodeValue !== rec.shown) return; // the app changed it meanwhile: next round
+      const v = rec.en.replace(core, t);
+      if (n.nodeValue !== v) n.nodeValue = v;
+      rec.shown = v;
+    } });
+  }
+  for (const el of root.querySelectorAll("[placeholder], [aria-label]")) {
+    if (el.closest(".ugc")) continue;
+    const m = shownAttr.get(el) || {};
+    shownAttr.set(el, m);
+    for (const a of ["placeholder", "aria-label"]) {
+      if (!el.hasAttribute(a)) continue;
+      const cur = el.getAttribute(a);
+      if (!m[a] || cur !== m[a].shown) m[a] = { en: cur, shown: cur };
+      const rec = m[a], core = rec.en.trim();
+      if (!hasWords(core)) continue;
+      items.push({ core, apply: (t) => { if (el.getAttribute(a) !== rec.shown) return; if (el.getAttribute(a) !== t) el.setAttribute(a, t); rec.shown = t; } });
+    }
+  }
+  return items;
+}
+
+async function applyLanguage() {
+  if (!langReady) return;
+  if (trBusy) { trAgain = true; return; }
+  trBusy = true;
+  const note = document.getElementById("langNote");
+  try {
+    const lang = location.hash.startsWith("#adult") ? "en" : state.lang || "en";
+    document.documentElement.lang = lang;
+    const items = translatable();
+    if (lang === "en") { items.forEach((i) => i.apply(i.core)); note.hidden = true; return; }
+    const dict = trCache[lang] ||= JSON.parse(localStorage.getItem("tr-" + lang) || "{}");
+    const need = [...new Set(items.map((i) => i.core).filter((c) => !(c in dict)))];
+    if (need.length) {
+      note.hidden = false;
+      for (let i = 0; i < need.length; i += 100) {
+        const part = need.slice(i, i + 100);
+        const r = await api("POST", "/api/translate", { lang, texts: part });
+        part.forEach((c, j) => { dict[c] = r.translations[j]; });
+      }
+      localStorage.setItem("tr-" + lang, JSON.stringify(dict));
+    }
+    items.forEach((i) => i.apply(dict[i.core] ?? i.core));
+    note.hidden = false;
+    note.classList.remove("failed");
+  } catch {
+    note.hidden = false;
+    note.classList.add("failed");
+  } finally {
+    trBusy = false;
+    if (trAgain) { trAgain = false; applyLanguage(); }
+  }
 }
 
 function freshState() {
@@ -76,8 +170,7 @@ function helpNumbers(n = 3) {
 function home() {
   const waiting = state.myRequests.length;
   screen.innerHTML = `
-    <h1>Hi ${esc(state.pseudonym)}</h1>
-    <p class="muted">You are in control here. We never read your messages or your feed, and you never use your real name.</p>
+    <h1>What do you need today?</h1>
     ${waiting ? `<a class="card mine" href="#talk"><b>Your conversations (${waiting})</b><span>See replies from a trained adult</span></a>` : ""}
     <div class="cards">
       <a class="card" href="#control"><b>Control Centre</b><span>Safety settings in Instagram, TikTok, Facebook and WhatsApp, and limits on your phone</span></a>
@@ -88,7 +181,7 @@ function home() {
       <a class="card" href="#guides"><b>Guides</b><span>Sextortion, scams, bullying, fake news and more</span></a>
       <a class="card" href="#talk"><b>Talk to someone</b><span>A trained adult, only if and when you want to</span></a>
     </div>
-    <p class="small muted">The leaf button at the top is help and quick exit. On a computer you can also press Esc twice.</p>
+    <p class="small muted">The leaf at the top is for help and quick exit. We never read your messages or your feed.</p>
     <details class="small"><summary>My data on this phone</summary>
       <p>Your made-up name, your Control Centre progress and the codes for your conversations are kept only on this phone.</p>
       <button class="link small" id="reset">Clear everything on this phone</button>
@@ -225,43 +318,81 @@ function onPhone(e) {
 function savedMsg(what) { document.getElementById("saved").textContent = `Saved on this phone: ${what}.`; }
 
 // ---------- Fact-Check ----------
-// Text, screenshots, voice notes and videos. Pictures are made smaller on the phone before
-// they are sent. For a video, the phone takes 4 still frames and sends them with the sound.
-const MAX_PICTURES = 4;
+// One box per post: paste the words, and add screenshots, a voice note or a video.
+// "Add another post" checks several posts at once, each on its own.
+// Pictures are made smaller on the phone before they are sent. For a video, the phone takes
+// 4 still frames and sends them with the sound.
+const MAX_PICTURES = 6;      // per post
+const MAX_POSTS = 5;
 const MAX_FILE_MB = 20;      // voice note or video
 const MAX_SECONDS = 180;     // voice note or video: about 3 minutes
-let ownFiles = [];
+let fcPosts = [];            // [{ key, text, files: [] }]
+let fcCount = 0;
+const newFcPost = () => ({ key: "p" + ++fcCount, text: "", files: [] });
 
 function factcheck() {
-  ownFiles = [];
+  fcPosts = [newFcPost()];
   screen.innerHTML = `
     <h1>Fact-Check</h1>
     <p class="muted">${esc(msgs.factCheck.intro)}</p>
-    <p class="small muted">Try a sample post, or check your own at the bottom.</p>
-    ${data.factCheckPosts.map((p) => `
-      <article class="post">
-        <p class="meta">${esc(p.author)} · ${esc(p.app)}</p>
-        ${p.image ? `<img class="shot" src="${esc(p.image)}" alt="Screenshot of the post">` : ""}
-        ${p.sound ? `<audio controls preload="none" src="${esc(p.sound)}"></audio>` : ""}
-        <p>${esc(p.text)}</p>
-        <button class="check" data-id="${p.id}">Fact-check this</button>
-        <div class="result" id="r-${p.id}" aria-live="polite"></div>
-      </article>`).join("")}
-    <article class="post">
-      <p class="meta">Check your own post</p>
-      <textarea id="ownPost" rows="3" maxlength="2000" placeholder="Paste the words of the post, or its caption."></textarea>
+    <div id="fcList"></div>
+    <div class="row">
+      <button id="fcCheck">Check</button>
+      <button class="link" id="fcAdd">+ Add another post</button>
+    </div>
+    <p class="small muted">${esc(msgs.factCheck.uploadWarning)} If someone is threatening you with pictures,
+      <button class="link small" data-go="talk">talk to someone</button>.</p>
+    <details class="examples">
+      <summary>Try an example</summary>
+      ${data.factCheckPosts.map((p) => `
+        <article class="post">
+          <p class="meta ugc">${esc(p.author)} · ${esc(p.app)}</p>
+          ${p.image ? `<img class="shot" src="${esc(p.image)}" alt="Screenshot of the post">` : ""}
+          ${p.sound ? `<audio controls preload="none" src="${esc(p.sound)}"></audio>` : ""}
+          <p class="ugc">${esc(p.text)}</p>
+          <button class="check" data-sample="${esc(p.id)}">Check this</button>
+          <div class="result" id="r-${esc(p.id)}" aria-live="polite"></div>
+        </article>`).join("")}
+    </details>`;
+  drawFcList();
+  document.getElementById("fcAdd").onclick = () => {
+    if (fcPosts.length >= MAX_POSTS) return;
+    fcPosts.push(newFcPost()); drawFcList();
+    document.querySelector(`textarea[data-key="${fcPosts.at(-1).key}"]`).focus();
+  };
+  document.getElementById("fcCheck").onclick = async (e) => {
+    const ready = fcPosts.filter((p) => p.text.trim() || p.files.length);
+    if (!ready.length) { document.getElementById("r-" + fcPosts[0].key).innerHTML = `<p class="small">Paste a post, or add a screenshot, voice note or video first.</p>`; return; }
+    e.target.disabled = true;
+    for (const p of ready) await runCheck(p.text, () => ownMedia(p.files), document.getElementById("r-" + p.key));
+    e.target.disabled = false;
+  };
+  screen.querySelectorAll("button[data-sample]").forEach((b) => b.onclick = async () => {
+    const p = data.factCheckPosts.find((x) => x.id === b.dataset.sample);
+    b.disabled = true; await runCheck(p.text, () => sampleMedia(p), document.getElementById("r-" + p.id)); b.disabled = false;
+  });
+}
+
+function drawFcList() {
+  const many = fcPosts.length > 1;
+  document.getElementById("fcList").innerHTML = fcPosts.map((p, i) => `
+    <article class="post fc" data-post="${p.key}">
+      ${many ? `<p class="meta row">Post ${i + 1} <button class="link small" data-drop="${p.key}">Remove this post</button></p>` : ""}
+      <textarea data-key="${p.key}" rows="3" maxlength="2000" placeholder="Paste the post here">${esc(p.text)}</textarea>
+      <div class="preview" id="pv-${p.key}"></div>
       <label class="upload">
-        <input type="file" id="ownFile" accept="image/*,audio/*,video/*,.opus,.ogg,.m4a" multiple hidden>
-        + Add a screenshot, voice note or video
+        <input type="file" data-files="${p.key}" accept="image/*,audio/*,video/*,.opus,.ogg,.m4a" multiple hidden>
+        + Add screenshots, a voice note or a video
       </label>
-      <div id="ownPreview" class="preview"></div>
-      <p class="small muted">Crop out names and faces. Never add nude or sexual pictures of anyone.
-        If someone is threatening you with pictures, <button class="link small" data-go="talk">talk to someone</button>.</p>
-      <button class="check" data-id="own">Fact-check this</button>
-      <div class="result" id="r-own" aria-live="polite"></div>
-    </article>`;
-  screen.querySelectorAll("button.check").forEach((b) => b.onclick = () => runCheck(b));
-  document.getElementById("ownFile").onchange = (e) => { pickFiles([...e.target.files]); e.target.value = ""; };
+      <div class="result" id="r-${p.key}" aria-live="polite"></div>
+    </article>`).join("");
+  document.getElementById("fcAdd").hidden = fcPosts.length >= MAX_POSTS;
+  fcPosts.forEach(drawPreview);
+  screen.querySelectorAll("textarea[data-key]").forEach((t) => t.oninput = () => { fcPosts.find((p) => p.key === t.dataset.key).text = t.value; });
+  screen.querySelectorAll("input[data-files]").forEach((inp) => inp.onchange = () => {
+    addFiles(fcPosts.find((p) => p.key === inp.dataset.files), [...inp.files]); inp.value = "";
+  });
+  screen.querySelectorAll("[data-drop]").forEach((b) => b.onclick = () => { fcPosts = fcPosts.filter((p) => p.key !== b.dataset.drop); drawFcList(); });
 }
 
 function mediaKind(file) {
@@ -271,23 +402,39 @@ function mediaKind(file) {
   return "";
 }
 
-function pickFiles(files) {
+// Files can be added a few at a time. A post has pictures (up to 6), or one voice note, or one video.
+function addFiles(post, files) {
   const known = files.filter(mediaKind);
+  const note = document.getElementById("pv-" + post.key);
+  if (!known.length) { if (files.length) note.insertAdjacentHTML("beforeend", `<p class="small">We can check pictures, voice notes and videos only.</p>`); return; }
   const pictures = known.filter((f) => mediaKind(f) === "screenshot");
-  // Up to 4 pictures together, or one voice note, or one video.
-  ownFiles = pictures.length === known.length ? pictures.slice(0, MAX_PICTURES) : known.filter((f) => mediaKind(f) !== "screenshot").slice(0, 1);
-  const preview = document.getElementById("ownPreview");
-  if (!ownFiles.length) { preview.innerHTML = files.length ? `<p class="small">We can check pictures, voice notes and videos only.</p>` : ""; return; }
-  const kind = mediaKind(ownFiles[0]);
+  const sound = known.find((f) => mediaKind(f) !== "screenshot");
+  let msg = "";
+  if (sound) {
+    post.files = [sound];
+    if (known.length > 1) msg = "One voice note or video per post. Put the others in another post.";
+  } else {
+    if (post.files.length && mediaKind(post.files[0]) !== "screenshot") post.files = [];
+    const room = MAX_PICTURES - post.files.length;
+    post.files.push(...pictures.slice(0, room));
+    if (pictures.length > room) msg = `Up to ${MAX_PICTURES} pictures per post. Put the others in another post.`;
+  }
+  drawPreview(post);
+  if (msg) note.insertAdjacentHTML("beforeend", `<p class="small">${esc(msg)}</p>`);
+}
+
+function drawPreview(post) {
+  const el = document.getElementById("pv-" + post.key);
+  if (!el) return;
   const url = (f) => URL.createObjectURL(f);
-  preview.innerHTML = `
-    ${kind === "screenshot" ? ownFiles.map((f) => `<img class="thumb" src="${url(f)}" alt="Your screenshot">`).join("") : ""}
-    ${kind === "voice" ? `<audio controls src="${url(ownFiles[0])}"></audio>` : ""}
-    ${kind === "video" ? `<video class="shot" controls muted playsinline src="${url(ownFiles[0])}"></video>` : ""}
-    <p class="small">${kind === "screenshot" ? `${ownFiles.length} picture${ownFiles.length > 1 ? "s" : ""}` : kind === "voice" ? "Voice note" : "Video"} added.
-      <button class="link small" id="removeFiles">Remove</button></p>
-    ${pictures.length > MAX_PICTURES && kind === "screenshot" ? `<p class="small">Only the first ${MAX_PICTURES} pictures are checked.</p>` : ""}`;
-  document.getElementById("removeFiles").onclick = () => { ownFiles = []; preview.innerHTML = ""; };
+  el.innerHTML = post.files.map((f, i) => {
+    const kind = mediaKind(f);
+    const media = kind === "screenshot" ? `<img class="thumb" src="${url(f)}" alt="Your screenshot">`
+      : kind === "voice" ? `<audio controls src="${url(f)}"></audio>`
+      : `<video class="shot" controls muted playsinline src="${url(f)}"></video>`;
+    return `<span class="file">${media}<button class="link small" data-unfile="${i}" aria-label="Remove">Remove</button></span>`;
+  }).join("");
+  el.querySelectorAll("[data-unfile]").forEach((b) => b.onclick = () => { post.files.splice(Number(b.dataset.unfile), 1); drawPreview(post); });
 }
 
 // A picture, made smaller (longest side 1280 pixels) and turned into text the server can receive.
@@ -342,18 +489,18 @@ async function videoFrames(file, count = 4) {
   } finally { URL.revokeObjectURL(v.src); }
 }
 
-// What to send for a post: text, plus { kind, images, sound } for a screenshot, voice note or video.
-async function mediaFor(id) {
-  if (id !== "own") {
-    const p = data.factCheckPosts.find((x) => x.id === id);
-    if (p.image) return { kind: "screenshot", images: [await shrinkPicture(await (await fetch(p.image)).blob())] };
-    if (p.sound) { const b = await (await fetch(p.sound)).blob(); return { kind: "voice", sound: { data: await toBase64(b), type: b.type || "audio/wav", name: p.sound.split("/").pop() } }; }
-    return {};
-  }
-  if (!ownFiles.length) return {};
-  const kind = mediaKind(ownFiles[0]);
-  if (kind === "screenshot") return { kind, images: await Promise.all(ownFiles.map((f) => shrinkPicture(f))) };
-  const f = ownFiles[0];
+// What to send for a post: { kind, images, sound } for screenshots, a voice note or a video.
+async function sampleMedia(p) {
+  if (p.image) return { kind: "screenshot", images: [await shrinkPicture(await (await fetch(p.image)).blob())] };
+  if (p.sound) { const b = await (await fetch(p.sound)).blob(); return { kind: "voice", sound: { data: await toBase64(b), type: b.type || "audio/wav", name: p.sound.split("/").pop() } }; }
+  return {};
+}
+
+async function ownMedia(files) {
+  if (!files.length) return {};
+  const kind = mediaKind(files[0]);
+  if (kind === "screenshot") return { kind, images: await Promise.all(files.map((f) => shrinkPicture(f))) };
+  const f = files[0];
   const seconds = await mediaSeconds(f, kind);
   if (f.size > MAX_FILE_MB * 1024 * 1024 || (seconds && seconds > MAX_SECONDS)) return { tooBig: true };
   const sound = { data: await toBase64(f), type: f.type, name: f.name };
@@ -363,15 +510,10 @@ async function mediaFor(id) {
   return { kind, images, sound };
 }
 
-async function runCheck(btn) {
-  const id = btn.dataset.id;
-  const text = id === "own" ? document.getElementById("ownPost").value : data.factCheckPosts.find((p) => p.id === id).text;
-  const out = document.getElementById("r-" + id);
-  if (!text.trim() && !(id === "own" && ownFiles.length)) { out.innerHTML = `<p class="small">Type a post, or add a screenshot, voice note or video first.</p>`; return; }
-  btn.disabled = true;
+async function runCheck(text, getMedia, out) {
   out.innerHTML = `<p class="small muted">Getting it ready…</p>`;
   try {
-    const media = await mediaFor(id);
+    const media = await getMedia();
     if (media.tooBig) {
       out.innerHTML = `<p><b>This file is too big to check.</b></p><p class="small">Voice notes and videos: up to about 3 minutes. For a longer video, take a screenshot of it with its caption, or type what it says.</p>`;
       return;
@@ -380,7 +522,7 @@ async function runCheck(btn) {
     const r = await fetch("/api/factcheck", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, ...media }) }).then((x) => x.json());
     if (r.error) throw new Error(r.error);
     const list = (title, items, cls) => items.length ? `<h3 class="${cls}">${title}</h3><ul>${items.map((i) => `<li>${esc(i)}</li>`).join("")}</ul>` : "";
-    const footer = { ai: "Checked by AI. AI can be wrong.", demo: "Answer written in advance by our team.", fixed: "The AI could not check this, so this reply was written in advance." }[r.mode] || "";
+    const footer = { ai: msgs.factCheck.aiWarning, demo: "Answer written in advance by our team.", fixed: "The AI could not check this, so this reply was written in advance." }[r.mode] || "";
     out.innerHTML = `
       <p><b>${esc(r.summary)}</b></p>
       ${list("What's accurate", r.accurate, "ok")}
@@ -390,10 +532,10 @@ async function runCheck(btn) {
       ${r.careNote ? `<p class="care">${esc(r.careNote)}</p>` : ""}
       ${r.heard ? `<details class="small"><summary>What we heard</summary><p>${esc(r.heard)}</p><p class="muted">Written by a machine, so it may have mistakes.</p></details>` : ""}
       ${media.kind === "video" && media.images.length ? `<details class="small"><summary>What the AI looked at</summary>${media.images.map((src) => `<img class="thumb" src="${src}" alt="A still from the video">`).join("")}</details>` : ""}
-      <p class="small muted">${footer}${r.note ? " " + esc(r.note) : ""}</p>`;
+      <p class="small muted">${esc(footer)}${r.note ? " " + esc(r.note) : ""}</p>`;
   } catch {
     out.innerHTML = `<p class="small">Could not check right now. Try again in a minute.</p>`;
-  } finally { btn.disabled = false; }
+  }
 }
 
 // ---------- Second Thought ----------
@@ -419,7 +561,7 @@ function second() {
         ${r.points.length ? `<ul>${r.points.map((p) => `<li>${esc(p)}</li>`).join("")}</ul>` : ""}
         ${r.tryInstead ? `<p class="small"><b>You could say:</b> ${esc(r.tryInstead)}</p>` : ""}
         ${r.careNote ? `<p class="care">${esc(r.careNote)} <button class="link" data-go="talk">Talk to someone</button></p>` : ""}
-        <p class="small muted">${r.mode === "ai" ? "Checked by AI. AI can be wrong. Trust your gut too." : "A quick check. Trust your gut too."}</p>`;
+        <p class="small muted">${r.mode === "ai" ? "Checked by AI. AI can be wrong." : "A quick check by our word lists."}</p>`;
     } catch (err) { out.innerHTML = `<p class="small">${esc(err.message)}</p>`; }
     finally { e.target.disabled = false; }
   };
@@ -465,7 +607,7 @@ async function space(kind) {
     <h1>${isWorked ? "What Has Worked" : "Social Space"}</h1>
     <p class="muted">${isWorked ? "Share what helped you, so it can help someone else. Posts that show someone is in danger go to a trained adult, not the feed." : "A moderated space. Everyone uses a made-up name. Every post is checked before it shows."}</p>
     <div class="compose">
-      <p class="small">Posting as <b>${esc(state.pseudonym)}</b> <button class="link small" id="newName">change</button></p>
+      <p class="small">Posting as <b class="ugc">${esc(state.pseudonym)}</b> <button class="link small" id="newName">change</button></p>
       ${isWorked ? `<select id="tag" aria-label="Topic">${worked.tags.map((t) => `<option>${esc(t)}</option>`).join("")}</select>` : ""}
       <textarea id="text" rows="3" maxlength="1000" placeholder="${esc(prompt)}"></textarea>
       <p class="small muted">${esc(isWorked ? worked.rules : "No names, schools, places, numbers or pictures. Be kind: \"It's not your fault\" helps more than \"Why did you…\".")}</p>
@@ -481,17 +623,24 @@ async function space(kind) {
     const shown = posts.filter((p) => (!filter || p.tag === filter) && (!search || p.text.toLowerCase().includes(search)));
     document.getElementById("feed").innerHTML = shown.length ? shown.map((p) => `
       <article class="post">
-        <p class="meta">${esc(p.author)}${p.tag ? " · " + esc(p.tag) : ""} · ${when(p.createdAt)}</p>
-        <p>${esc(p.text)}</p>
+        <p class="meta"><span class="ugc">${esc(p.author)}</span>${p.tag ? " · " + esc(p.tag) : ""} · ${when(p.createdAt)}</p>
+        <p class="ugc">${esc(p.text)}</p>
         <div class="row">
           <button class="link small" data-like="${esc(p.id)}" ${state.liked[p.id] ? "disabled" : ""}>${isWorked ? "This helped" : "Like"} (${p.likes})</button>
           <button class="link small" data-report="${esc(p.id)}">Report</button>
         </div>
       </article>`).join("") : `<p class="muted small">No posts here yet.</p>`;
   };
-  const load = async () => {
+  // Quietly tries again (the server may be waking up); the note shows only if it still fails.
+  const load = async (tries = 3) => {
     try { posts = (await api("GET", `/api/posts?space=${kind}`)).posts; draw(); }
-    catch { document.getElementById("feed").innerHTML = `<p class="small">Could not load posts. Try again in a minute.</p>`; }
+    catch {
+      const feed = document.getElementById("feed");
+      if (!feed) return;
+      if (tries > 1) return setTimeout(() => load(tries - 1), 4000);
+      feed.innerHTML = `<p class="small">Posts didn't load. <button class="link small" id="reload">Try again</button></p>`;
+      document.getElementById("reload").onclick = () => { feed.innerHTML = `<p class="muted small">Loading posts…</p>`; load(); };
+    }
   };
   load();
 
@@ -593,7 +742,7 @@ async function talk(id) {
   if (!document.getElementById("mine")) return;
   document.getElementById("mine").innerHTML = ok.length ? `<h2 class="section">Your conversations</h2>${ok.map(({ m, r }) => {
     const last = r.messages[r.messages.length - 1];
-    return `<a class="card mine" href="#talk/${esc(m.id)}"><b>${esc(STATUS_YOUNG[r.status])}</b><span>${last ? esc((last.from === "adult" ? "Trained adult: " : "You: ") + last.text.slice(0, 60)) : ""} · ${when(last?.at || r.createdAt)}</span></a>`;
+    return `<a class="card mine" href="#talk/${esc(m.id)}"><b>${esc(STATUS_YOUNG[r.status])}</b><span>${last ? (last.from === "adult" ? "Trained adult" : "You") + ": <span class=ugc>" + esc(last.text.slice(0, 60)) + "</span>" : ""} · ${when(last?.at || r.createdAt)}</span></a>`;
   }).join("")}` : "";
 }
 
@@ -617,7 +766,7 @@ async function conversation(id) {
     if (r.messages.length === count) return;
     count = r.messages.length;
     const chat = document.getElementById("chat");
-    chat.innerHTML = r.messages.map((m) => `<div class="bubble ${m.from}"><p>${esc(m.text)}</p><span>${m.from === "adult" ? "Trained adult" : "You"} · ${when(m.at)}</span></div>`).join("");
+    chat.innerHTML = r.messages.map((m) => `<div class="bubble ${m.from}"><p class="ugc">${esc(m.text)}</p><span>${m.from === "adult" ? "Trained adult" : "You"} · ${when(m.at)}</span></div>`).join("");
     chat.lastElementChild?.scrollIntoView({ block: "end" });
   };
   const load = async () => {
