@@ -147,3 +147,15 @@ details.examples > summary { cursor: pointer; color: var(--accent); }
 .english { background: #fff8e6; border-radius: 6px; padding: 4px 6px; margin: 4px 0; }
 .bubble .link.small { display: block; margin: 2px 0; }
 select.inline { width: auto; display: inline-block; padding: 2px 4px; }
+
+/* Posts: ⋯ menu, For you / Newest */
+.post-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.post-top .meta { margin: 0; }
+main .post button.dots:not(.link) { background: none; border: 0; color: var(--muted, #6b7280); font-size: 20px; line-height: 1; padding: 0 4px; width: auto; min-height: 0; cursor: pointer; }
+.more { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; border-top: 1px solid #e5e7eb; margin-top: 6px; padding-top: 6px; }
+.feed-mode { margin-top: 18px; align-items: center; }
+.seg { display: inline-flex; border: 1px solid #d1d5db; border-radius: 999px; overflow: hidden; }
+main .seg button:not(.link) { background: #fff; color: var(--ink); border: 0; border-radius: 0; padding: 6px 14px; width: auto; min-height: 0; font-size: 14px; }
+main .seg button.on:not(.link) { background: var(--accent, #0e7490); color: #fff; }
+.more[hidden] { display: none; }
+main .post button.dots:hover, main .post button.dots:focus-visible { background: var(--soft); border-radius: 6px; }

@@ -82,7 +82,7 @@ const server = http.createServer(async (req, res) => {
         if (limited) return send(res, 429, { error: limited });
         return send(res, 200, await secondThought(text));
       }
-      const answered = await handle(req, res, url, (r) => readBody(r, 20_000), send);
+      const answered = await handle(req, res, url, (r, max = 20_000) => readBody(r, max), send);
       if (answered === false) return send(res, 404, { error: "Not found" });
       return;
     }
@@ -130,6 +130,8 @@ const server = http.createServer(async (req, res) => {
     res.end(content);
   } catch (err) {
     if (err.code === "ENOENT") return send(res, 404, { error: "Not found" });
+    if (err.fixed === "too_big") return send(res, 413, { error: "That is too big to send. Try a smaller picture or a shorter text." });
+    if (err instanceof SyntaxError) return send(res, 400, { error: "Something went wrong. Try again." });
     console.error(err);
     send(res, 500, { error: "Something went wrong." });
   }

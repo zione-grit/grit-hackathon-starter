@@ -5,7 +5,7 @@
 
 const STORE_KEY = "grit-app-v3";
 const screen = document.getElementById("screen");
-let data, guide, msgs, help, worked, state, tr;
+let data, guide, msgs, help, worked, state, tr, feedTopics;
 let poll = null; // the timer that checks for new messages
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -29,8 +29,8 @@ const clock = (iso) => iso ? new Date(iso).toLocaleString([], { day: "numeric", 
 const PSEUDONYMS = ["RiverStone", "NightOwl7", "CitrusSky", "LunaBean", "TinyComet", "SoftThunder", "MapleKite", "GreenTaxi", "QuietFox", "SunnyBolt"];
 
 async function start() {
-  [data, guide, msgs, help, worked, tr] = await Promise.all(
-    ["sample-data", "control-guide", "app-messages", "help-numbers", "what-has-worked", "translations"].map((f) => fetch(`data/${f}.json`).then((r) => r.json())));
+  [data, guide, msgs, help, worked, tr, feedTopics] = await Promise.all(
+    ["sample-data", "control-guide", "app-messages", "help-numbers", "what-has-worked", "translations", "feed-topics"].map((f) => fetch(`data/${f}.json`).then((r) => r.json())));
   state = { ...freshState(), ...(JSON.parse(localStorage.getItem(STORE_KEY) || "null") || {}) };
   for (const app of PHONE_APPS) state.phone.apps[app] ||= { limit: 0, paused: false };
   window.addEventListener("hashchange", route);
@@ -71,6 +71,8 @@ function freshState() {
     done: {}, goal: "all", openApp: "Instagram",
     phone: { apps: {}, bedtime: "Off", device: "android" },
     liked: {},
+    interests: {},   // topic -> points, for the For you feed (this phone only)
+    hiddenPosts: {}, // posts hidden with "Hide this post for me"
     myRequests: [], // [{ id, token, type, createdAt }]
   };
 }
@@ -528,41 +530,95 @@ function markdown(md) {
 }
 
 // ---------- Social Space and What Has Worked (same flow, shared through the server) ----------
+// Posts can have one picture. The phone makes it smaller (which also removes hidden location data),
+// the server's AI check refuses sexual pictures without saving them, and a trained adult approves
+// every other picture before it shows.
+// "For you" learns what this young person likes from their likes, topics and hides. It is worked out
+// on this phone only: the server never keeps a profile of anyone.
+const REPORT_REASONS = [
+  ["danger", "Someone may be in danger"], ["sexual", "Sexual or nude content"], ["unkind", "Unkind or bullying"],
+  ["personal", "Shares someone's personal details"], ["spam", "Spam or scam"],
+];
+const LIKE_POINTS = { like: 3, post: 2, topic: 1, hide: -3, report: -3 };
+
+function learn(tag, how) {
+  if (!tag) return;
+  const v = (state.interests[tag] || 0) + LIKE_POINTS[how];
+  state.interests[tag] = Math.max(-10, Math.min(10, v));
+  save();
+}
+function forYouScore(p) {
+  const hours = (Date.now() - new Date(p.createdAt)) / 3_600_000;
+  return (state.interests[p.tag] || 0) * 2 - hours / 12 + Math.min(p.likes, 20) / 10 - (state.liked[p.id] ? 3 : 0);
+}
+
 async function space(kind) {
   const isWorked = kind === "worked";
+  const topics = isWorked ? worked.tags : feedTopics.social;
   const prompt = isWorked ? worked.prompts[Math.floor(Math.random() * worked.prompts.length)] : "Say something kind…";
+  const hasInterests = Object.values(state.interests).some((v) => v > 0);
+  let mode = state.feedMode || (hasInterests ? "foryou" : "newest");
+  let posts = [], filter = "", search = "", picture = "", pictures = false;
   screen.innerHTML = `
     <h1>${isWorked ? "What Has Worked" : "Social Space"}</h1>
     <p class="muted">${isWorked ? "Share what helped you, so it can help someone else. Posts that show someone is in danger go to a trained adult, not the feed." : "A moderated space. Everyone uses a made-up name. Every post is checked before it shows."}</p>
     <div class="compose">
       <p class="small">Posting as <b class="ugc">${esc(state.pseudonym)}</b> <button class="link small" id="newName">change</button></p>
-      ${isWorked ? `<select id="tag" aria-label="Topic">${worked.tags.map((t) => `<option>${esc(t)}</option>`).join("")}</select>` : ""}
+      <select id="tag" aria-label="Topic">${isWorked ? "" : `<option value="">Topic (you can skip this)</option>`}${topics.map((t) => `<option>${esc(t)}</option>`).join("")}</select>
       <textarea id="text" rows="3" maxlength="1000" placeholder="${esc(prompt)}"></textarea>
-      <p class="small muted">${esc(isWorked ? worked.rules : "No names, schools, places, numbers or pictures. Be kind: \"It's not your fault\" helps more than \"Why did you…\".")}</p>
+      <div id="picPreview"></div>
+      <label class="upload" id="picLabel" hidden>
+        <input type="file" id="picFile" accept="image/*" hidden>
+        + Add a picture
+      </label>
+      <p class="small muted">${esc(isWorked ? worked.rules : "No names, schools, places or numbers. Be kind: \"It's not your fault\" helps more than \"Why did you…\".")}
+        <span id="picRule" hidden>Pictures: no faces, school uniforms or anything that shows where you are. Never nude or sexual pictures. A trained adult checks every picture before it shows.</span></p>
       <button id="post">Post</button>
       <div id="feedback" aria-live="polite"></div>
     </div>
-    ${isWorked ? `<div class="chips" id="filters"><button class="chip on" data-filter="">All</button>${worked.tags.map((t) => `<button class="chip" data-filter="${esc(t)}">${esc(t)}</button>`).join("")}</div>
-      <input id="search" type="search" placeholder="Search tips" aria-label="Search tips">` : ""}
+    <div class="row feed-mode">
+      <div class="seg" role="group" aria-label="Order">
+        <button data-mode="foryou">For you</button><button data-mode="newest">Newest</button>
+      </div>
+      <button class="link small" id="resetLearn" hidden>Start fresh</button>
+    </div>
+    <p class="small muted" id="forYouNote" hidden>For you is based on what you liked, posted and hid. It's worked out on this phone only.</p>
+    <div class="chips" id="filters"><button class="chip on" data-filter="">All</button>${topics.map((t) => `<button class="chip" data-filter="${esc(t)}">${esc(t)}</button>`).join("")}</div>
+    ${isWorked ? `<input id="search" type="search" placeholder="Search tips" aria-label="Search tips">` : ""}
     <div id="feed"><p class="muted small">Loading posts…</p></div>`;
 
-  let posts = [], filter = "", search = "";
+  const setMode = (m) => {
+    mode = m; state.feedMode = m; save();
+    screen.querySelectorAll("[data-mode]").forEach((b) => b.classList.toggle("on", b.dataset.mode === m));
+    document.getElementById("forYouNote").hidden = m !== "foryou";
+    document.getElementById("resetLearn").hidden = m !== "foryou" || !Object.keys(state.interests).length;
+  };
   const draw = () => {
-    const shown = posts.filter((p) => (!filter || p.tag === filter) && (!search || p.text.toLowerCase().includes(search)));
+    let shown = posts.filter((p) => !state.hiddenPosts[p.id] && (!filter || p.tag === filter) && (!search || p.text.toLowerCase().includes(search)));
+    if (mode === "foryou") shown = shown.map((p) => [forYouScore(p), p]).sort((a, b) => b[0] - a[0]).map(([, p]) => p);
     document.getElementById("feed").innerHTML = shown.length ? shown.map((p) => `
-      <article class="post">
-        <p class="meta"><span class="ugc">${esc(p.author)}</span>${p.tag ? " · " + esc(p.tag) : ""} · ${when(p.createdAt)}</p>
-        <p class="ugc">${esc(p.text)}</p>
+      <article class="post" data-post="${esc(p.id)}">
+        <div class="post-top">
+          <p class="meta"><span class="ugc">${esc(p.author)}</span>${p.tag ? " · " + esc(p.tag) : ""} · ${when(p.createdAt)}</p>
+          <button class="dots" data-more="${esc(p.id)}" aria-label="More options" aria-expanded="false">⋯</button>
+        </div>
+        ${p.hasImage ? `<img class="shot" loading="lazy" src="/api/posts/${esc(p.id)}/image" alt="Picture shared with the post">` : ""}
+        ${p.text ? `<p class="ugc">${esc(p.text)}</p>` : ""}
         <div class="row">
           <button class="link small" data-like="${esc(p.id)}" ${state.liked[p.id] ? "disabled" : ""}>${isWorked ? "This helped" : "Like"} (${p.likes})</button>
-          <button class="link small" data-report="${esc(p.id)}">Report</button>
         </div>
-      </article>`).join("") : `<p class="muted small">No posts here yet.</p>`;
+        <div class="more" id="more-${esc(p.id)}" hidden></div>
+      </article>`).join("") : `<p class="muted small">${filter || search ? "No posts match." : "No posts here yet."}</p>`;
   };
   // Quietly tries again (the server may be waking up); the note shows only if it still fails.
   const load = async (tries = 3) => {
-    try { posts = (await api("GET", `/api/posts?space=${kind}`)).posts; draw(); }
-    catch {
+    try {
+      const r = await api("GET", `/api/posts?space=${kind}`);
+      posts = r.posts; pictures = r.pictures;
+      document.getElementById("picLabel").hidden = !pictures;
+      document.getElementById("picRule").hidden = !pictures;
+      draw();
+    } catch {
       const feed = document.getElementById("feed");
       if (!feed) return;
       if (tries > 1) return setTimeout(() => load(tries - 1), 4000);
@@ -570,35 +626,57 @@ async function space(kind) {
       document.getElementById("reload").onclick = () => { feed.innerHTML = `<p class="muted small">Loading posts…</p>`; load(); };
     }
   };
+  setMode(mode);
   load();
 
+  screen.querySelectorAll("[data-mode]").forEach((b) => b.onclick = () => { setMode(b.dataset.mode); draw(); });
+  document.getElementById("resetLearn").onclick = () => { state.interests = {}; save(); setMode(mode); draw(); };
   document.getElementById("newName").onclick = () => {
     state.pseudonym = PSEUDONYMS[(PSEUDONYMS.indexOf(state.pseudonym) + 1) % PSEUDONYMS.length]; save();
     screen.querySelector(".compose b").textContent = state.pseudonym;
   };
-  if (isWorked) {
-    document.getElementById("filters").onclick = (e) => {
-      const b = e.target.closest("[data-filter]"); if (!b) return;
-      filter = b.dataset.filter;
-      document.querySelectorAll("#filters .chip").forEach((c) => c.classList.toggle("on", c === b));
-      draw();
-    };
-    document.getElementById("search").oninput = (e) => { search = e.target.value.trim().toLowerCase(); draw(); };
-  }
+  document.getElementById("filters").onclick = (e) => {
+    const b = e.target.closest("[data-filter]"); if (!b) return;
+    filter = b.dataset.filter;
+    if (filter) learn(filter, "topic");
+    document.querySelectorAll("#filters .chip").forEach((c) => c.classList.toggle("on", c === b));
+    draw();
+  };
+  if (isWorked) document.getElementById("search").oninput = (e) => { search = e.target.value.trim().toLowerCase(); draw(); };
+
+  // One picture per post, made smaller on the phone.
+  const drawPicture = () => {
+    document.getElementById("picPreview").innerHTML = picture
+      ? `<span class="file"><img class="thumb" src="${picture}" alt="Your picture"><button class="link small" id="picRemove">Remove</button></span>` : "";
+    if (picture) document.getElementById("picRemove").onclick = () => { picture = ""; drawPicture(); };
+  };
+  document.getElementById("picFile").onchange = async (e) => {
+    const f = e.target.files[0]; e.target.value = "";
+    if (!f || !f.type.startsWith("image/")) return;
+    try {
+      picture = await shrinkPicture(f, 1080);
+      if (picture.length > 650_000) picture = await shrinkPicture(f, 720);
+    } catch { picture = ""; document.getElementById("feedback").innerHTML = `<p class="notice">This picture can't be used. Try another one.</p>`; }
+    drawPicture();
+  };
+
   document.getElementById("post").onclick = async (e) => {
     const text = document.getElementById("text").value.trim();
+    const tag = document.getElementById("tag").value;
     const fb = document.getElementById("feedback");
-    if (!text) return;
+    if (!text && !picture) return;
     e.target.disabled = true;
+    fb.innerHTML = picture ? `<p class="small muted">Checking your picture…</p>` : "";
     try {
-      const r = await api("POST", "/api/posts", { space: kind, author: state.pseudonym, text, tag: isWorked ? document.getElementById("tag").value : "" });
+      const r = await api("POST", "/api/posts", { space: kind, author: state.pseudonym, text, tag, image: picture || undefined });
       followLanguage(r.language);
       if (r.status === "sent_back") { fb.innerHTML = `<p class="notice">${esc(t(r.message))}</p>`; return; }
-      document.getElementById("text").value = "";
+      document.getElementById("text").value = ""; picture = ""; drawPicture();
+      learn(tag, "post");
       if (r.status === "published") { fb.innerHTML = ""; await load(); return; }
-      if (r.status === "with_adult") {
+      if (r.status === "with_adult" || r.status === "picture_blocked") {
         rememberRequest({ id: r.caseId, token: r.token, type: "danger", createdAt: new Date().toISOString() });
-        fb.innerHTML = `<div class="notice care"><p>${withCalls(t(r.message))}</p><p class="small">${esc(t("A trained adult will see it and can reply to you privately."))}</p>
+        fb.innerHTML = `<div class="notice care"><p>${withCalls(t(r.message))}</p>${r.status === "with_adult" ? `<p class="small">${esc(t("A trained adult will see it and can reply to you privately."))}</p>` : ""}
           <a href="#talk/${esc(r.caseId)}">${esc(t("Open your conversation"))}</a>${helpNumbers(2)}</div>`;
         return;
       }
@@ -606,15 +684,42 @@ async function space(kind) {
     } catch (err) { fb.innerHTML = `<p class="notice">${esc(err.message)}</p>`; }
     finally { e.target.disabled = false; }
   };
+
+  // Likes, and the ⋯ menu: report (with a reason) or hide for me.
   document.getElementById("feed").onclick = async (e) => {
-    const like = e.target.closest("[data-like]"), rep = e.target.closest("[data-report]");
-    if (like) {
-      like.disabled = true; state.liked[like.dataset.like] = true; save();
-      try { const r = await api("POST", `/api/posts/${like.dataset.like}/like`, {}); posts.find((p) => p.id === like.dataset.like).likes = r.likes; draw(); } catch { /* fine */ }
-    }
-    if (rep) {
-      if (!confirm("Report this post? It will be hidden until a moderator checks it.")) return;
-      try { await api("POST", `/api/posts/${rep.dataset.report}/report`, { by: state.pseudonym }); posts = posts.filter((p) => p.id !== rep.dataset.report); draw(); } catch { /* fine */ }
+    const el = (sel) => e.target.closest(sel);
+    const post = (id) => posts.find((p) => p.id === id);
+    let b;
+    if ((b = el("[data-like]"))) {
+      const id = b.dataset.like;
+      b.disabled = true; state.liked[id] = true; learn(post(id)?.tag, "like");
+      try { const r = await api("POST", `/api/posts/${id}/like`, {}); post(id).likes = r.likes; draw(); } catch { /* fine */ }
+    } else if ((b = el("[data-more]"))) {
+      const box = document.getElementById("more-" + b.dataset.more);
+      const open = box.hidden;
+      document.querySelectorAll("#feed .more").forEach((m) => { m.hidden = true; });
+      document.querySelectorAll("#feed [data-more]").forEach((m) => m.setAttribute("aria-expanded", "false"));
+      if (!open) return;
+      box.hidden = false; b.setAttribute("aria-expanded", "true");
+      box.innerHTML = `<button class="link" data-report-start="${esc(b.dataset.more)}">Report this post</button>
+        <button class="link" data-hide="${esc(b.dataset.more)}">Hide this post for me</button>`;
+    } else if ((b = el("[data-hide]"))) {
+      state.hiddenPosts[b.dataset.hide] = true; learn(post(b.dataset.hide)?.tag, "hide"); draw();
+    } else if ((b = el("[data-report-start]"))) {
+      const id = b.dataset.reportStart;
+      document.getElementById("more-" + id).innerHTML = `<p class="small"><b>What's wrong with it?</b></p>
+        ${REPORT_REASONS.map(([k, label]) => `<button class="link" data-report="${esc(id)}" data-why="${k}">${esc(label)}</button>`).join("")}
+        <button class="link small muted" data-more="${esc(id)}">Cancel</button>`;
+    } else if ((b = el("[data-report]"))) {
+      const id = b.dataset.report, why = b.dataset.why, box = document.getElementById("more-" + id);
+      try {
+        await api("POST", `/api/posts/${id}/report`, { by: state.pseudonym, reason: why });
+        learn(post(id)?.tag, "report");
+        posts = posts.filter((p) => p.id !== id); draw();
+        const thanks = `<p class="notice">Thanks for telling us. The post is hidden until a trained adult checks it.${why === "danger" || why === "sexual" ? ` If it's about you, <a href="#talk">talk to someone</a>.` : ""}</p>`;
+        document.getElementById("feedback").innerHTML = thanks;
+        document.getElementById("feedback").scrollIntoView({ behavior: "smooth", block: "center" });
+      } catch (err) { box.insertAdjacentHTML("beforeend", `<p class="small">${esc(err.message)}</p>`); }
     }
   };
 }
@@ -740,7 +845,7 @@ async function adult() {
   if (canTranslate === null) canTranslate = await api("GET", "/api/status").then((x) => x.translate).catch(() => false);
   const open = cases.filter((c) => c.status !== "done");
   const lists = { open, mine: open.filter((c) => c.takenBy === me), done: cases.filter((c) => c.status === "done") };
-  const newUrgent = open.filter((c) => c.status === "new" && ["alert", "danger"].includes(c.type)).length;
+  const newUrgent = open.filter((c) => c.status === "new" && (["alert", "danger"].includes(c.type) || c.urgent)).length;
   document.title = newUrgent ? `(${newUrgent}) Urgent` : "Trained adults";
   const opened = new Set([...screen.querySelectorAll("details.case[open]")].map((d) => d.dataset.id));
   const drafts = Object.fromEntries([...screen.querySelectorAll("textarea[data-reply]")].map((t) => [t.dataset.reply, t.value]));
@@ -780,19 +885,19 @@ async function adult() {
 }
 
 function caseCard(c, me, isOpen, draft = "") {
-  const urgent = ["alert", "danger"].includes(c.type);
+  const urgent = ["alert", "danger"].includes(c.type) || !!c.urgent;
   const status = c.status === "new" ? `<b class="bad">New: nobody has taken it yet</b>`
     : c.status === "taken" ? `Taken by <b>${esc(c.takenBy)}</b> · ${clock(c.takenAt)}`
     : `Done by <b>${esc(c.doneBy)}</b> · ${clock(c.doneAt)} · ${esc(c.outcome)}`;
   const chat = c.type !== "review";
   return `<details class="case post ${urgent && c.status !== "done" ? "urgent" : ""}" data-id="${esc(c.id)}" ${isOpen ? "open" : ""}>
     <summary>
-      <span class="meta">${TYPE_LABEL[c.type]} · ${esc(c.pseudonym)} · reached out ${clock(c.createdAt)}</span><br>
+      <span class="meta">${c.urgent ? "URGENT REPORT" : c.type === "review" && c.post?.hasImage ? "Picture to check" : TYPE_LABEL[c.type]} · ${esc(c.pseudonym)} · reached out ${clock(c.createdAt)}</span><br>
       <span class="small">${status}</span>
       ${c.topic ? `<br><span class="small muted">About: ${esc(c.topic)}</span>` : ""}
     </summary>
     ${c.reason ? `<p class="small muted">${esc(c.reason)}${c.space ? " · in " + (c.space === "worked" ? "What Has Worked" : "Social Space") : ""}</p>` : ""}
-    ${c.post && !chat ? `<blockquote>${esc(c.post.text)}</blockquote>${translateLink(c.id + ":post", c.post.text)}` : ""}
+    ${c.post && !chat ? `${c.post.image ? `<img class="shot" src="${esc(c.post.image)}" alt="The picture in this post">` : c.post.hasImage ? `<p class="small muted">The post had a picture.</p>` : ""}${c.post.text ? `<blockquote>${esc(c.post.text)}</blockquote>${translateLink(c.id + ":post", c.post.text)}` : ""}` : ""}
     ${chat ? `<div class="chat">${c.messages.map((m, i) => `<div class="bubble ${m.from === "adult" ? "adult" : "young"}"><p>${esc(m.text)}</p>${m.from === "adult" ? "" : translateLink(c.id + ":" + i, m.text)}<span>${m.from === "adult" ? esc(m.name) : esc(c.pseudonym)} · ${clock(m.at)}</span></div>`).join("") || `<p class="small muted">No messages yet.</p>`}</div>
       <textarea data-reply="${esc(c.id)}" rows="2" placeholder="Reply to ${esc(c.pseudonym)}">${esc(draft)}</textarea>
       <div class="row"><button data-act="message" data-id="${esc(c.id)}">Send reply</button></div>` : ""}

@@ -1,0 +1,14 @@
+{
+  "_about": "Topics a young person can add to a Social Space post (What Has Worked uses the topics in what-has-worked.json). The For you feed learns from these on the phone only. The Content team can change this list.",
+  "social": [
+    "Friends",
+    "School",
+    "Relationships",
+    "Family",
+    "Feeling better",
+    "Phone time",
+    "Pictures shared",
+    "Online safety",
+    "Fun"
+  ]
+}

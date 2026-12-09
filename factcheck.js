@@ -337,3 +337,26 @@ export async function askOpenAI({ instructions, input, name, schema, model = MOD
 //   if (!block) throw new Error("no text in reply");
 //   return cleanResult(JSON.parse(block.text));
 // }
+
+// ---------- Pictures in Social Space and What Has Worked ----------
+// OpenAI's moderation check (free) looks at a picture before it is saved.
+// A picture that looks sexual is never saved. Every other picture waits for a trained adult.
+const IMAGE_CHECK_FAKE = process.env.IMAGE_CHECK_FAKE === "1"; // for testing without a key: captions with "nudetest" count as sexual
+export const imageCheckReady = () => !!client || IMAGE_CHECK_FAKE;
+
+export async function checkImage(dataUrl, text = "") {
+  if (IMAGE_CHECK_FAKE) return { sexual: /nudetest/i.test(text), categories: /nudetest/i.test(text) ? ["sexual"] : [] };
+  const r = await fetch("https://api.openai.com/v1/moderations", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${OPENAI_KEY}`, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      model: "omni-moderation-latest",
+      input: [{ type: "text", text: text || "(no caption)" }, { type: "image_url", image_url: { url: dataUrl } }],
+    }),
+    signal: AbortSignal.timeout(30_000),
+  });
+  const data = await r.json();
+  if (!r.ok) throw new Error(`OpenAI moderation ${r.status}: ${data.error?.message || "error"}`);
+  const categories = Object.entries(data.results?.[0]?.categories || {}).filter(([, v]) => v).map(([k]) => k);
+  return { sexual: categories.some((c) => c.startsWith("sexual")), categories };
+}

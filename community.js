@@ -8,7 +8,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import * as store from "./store.js";
-import { client, askOpenAI } from "./factcheck.js";
+import { client, askOpenAI, checkImage, imageCheckReady } from "./factcheck.js";
 import { toEnglish, translateReady } from "./translate.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -125,6 +125,13 @@ const cleanText = (s, max = MAX_TEXT) => String(s || "").replace(/\s+\n/g, "\n")
 const cleanName = (s) => String(s || "").replace(/[^\p{L}\p{N} _-]/gu, "").trim().slice(0, 24) || "Someone";
 const SPACES = ["social", "worked"];
 const URGENT = ["alert", "danger"];
+const isUrgent = (c) => URGENT.includes(c.type) || !!c.urgent;
+// Report reasons. The first two go to the trained adults as urgent.
+const REPORT_REASONS = {
+  danger: "Someone may be in danger", sexual: "Sexual or nude content",
+  unkind: "Unkind or bullying", personal: "Shares someone's personal details", spam: "Spam or scam",
+};
+const MAX_IMAGE = 700_000; // a picture made smaller on the phone: about 500 KB
 
 // What a young person may see of their own request. Adult names stay private.
 function forYoung(c) {
@@ -137,7 +144,8 @@ function forYoung(c) {
 function forAdult(c, posts) {
   const { tokenHash, ...rest } = c;
   const post = c.postId ? posts.get(c.postId) : null;
-  return { ...rest, post: post ? { text: post.text, author: post.author, space: post.space, tag: post.tag, status: post.status } : null };
+  return { ...rest, post: post ? { text: post.text, author: post.author, space: post.space, tag: post.tag, status: post.status,
+    hasImage: !!post.image, image: c.status !== "done" ? post.image || "" : "" } : null };
 }
 
 async function newCase({ type, pseudonym, topic = "", text = "", postId = "", space = "", reason = "" }) {
@@ -187,27 +195,55 @@ export async function handle(req, res, url, readBody, send) {
     const posts = (await store.all("posts"))
       .filter((x) => x.space === space && x.status === "published")
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 200)
-      .map(({ id, author, text, tag, likes, createdAt }) => ({ id, author, text, tag, likes, createdAt }));
-    return send(res, 200, { posts });
+      .map(({ id, author, text, tag, likes, createdAt, image }) => ({ id, author, text, tag, likes, createdAt, hasImage: !!image }));
+    return send(res, 200, { posts, pictures: imageCheckReady() });
+  }
+  if (req.method === "GET" && (k = m(/^\/api\/posts\/([\w-]+)\/image$/))) {
+    const post = await store.get("posts", k[1]);
+    if (!post || post.status !== "published" || !post.image) return send(res, 404, { error: "Not found" });
+    res.writeHead(200, { "Content-Type": "image/jpeg", "Cache-Control": "public, max-age=86400", "X-Content-Type-Options": "nosniff" });
+    return res.end(Buffer.from(post.image.split(",")[1], "base64"));
   }
   if (req.method === "POST" && p === "/api/posts") {
-    const b = await readBody(req);
+    const b = await readBody(req, 800_000);
     const space = SPACES.includes(b.space) ? b.space : null;
     const text = cleanText(b.text);
-    if (!space || !text) return send(res, 400, { error: "Write something first." });
+    const image = b.image ? String(b.image) : "";
+    if (!space || (!text && !image)) return send(res, 400, { error: "Write something first." });
+    if (image) {
+      if (!imageCheckReady()) return send(res, 400, { error: "Pictures can't be added right now. You can still post words." });
+      if (image.length > MAX_IMAGE || !/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(image)) return send(res, 400, { error: "This picture can't be used. Try another one." });
+      if (!allowed(req, "picture", 10)) return send(res, 429, { error: "You've shared a lot of pictures this hour. Try again later." });
+    }
     if (!allowed(req, "post", 20)) return send(res, 429, { error: "You've posted a lot this hour. Try again a bit later." });
-    const result = await checkPost(text);
+    const result = text ? await checkPost(text) : { status: "published", reason: "", message: "", language: "" };
+    // The picture is checked before anything is saved. One that looks sexual is never kept.
+    let pic = null;
+    if (image && result.status !== "with_adult") {
+      try { pic = await checkImage(image, text); }
+      catch (err) { console.error("Picture check failed:", err.message); return send(res, 503, { error: "We couldn't check your picture right now. Try again in a minute, or post without it." }); }
+      if (pic.sexual) {
+        const msgs = (await rules()).messages;
+        const { c, token } = await newCase({ type: "danger", pseudonym: b.author, space, text,
+          reason: "Tried to post a picture that looked sexual. The picture was not kept." });
+        return send(res, 200, { status: "picture_blocked", message: msgs.pictureBlocked, caseId: c.id, token });
+      }
+    }
     if (result.status === "sent_back") return send(res, 200, { status: "sent_back", message: result.message, language: result.language });
     const post = {
       id: newId("p"), space, author: cleanName(b.author), text, tag: cleanText(b.tag, 40),
-      status: result.status === "published" ? "published" : result.status === "held" ? "held" : "hidden",
+      status: result.status === "published" && !image ? "published" : result.status === "with_adult" ? "hidden" : "held",
       likes: 0, createdAt: now(),
+      // A post that shows danger keeps no picture. Other pictures wait for a trained adult.
+      ...(image && result.status !== "with_adult" ? { image } : {}),
     };
     await store.put("posts", post);
-    if (result.status === "published") return send(res, 200, { status: "published", message: result.message, post, language: result.language });
-    if (result.status === "held") {
-      await newCase({ type: "review", pseudonym: post.author, postId: post.id, space, reason: result.reason });
-      return send(res, 200, { status: "held", message: result.message, language: result.language });
+    if (post.status === "published") return send(res, 200, { status: "published", message: result.message, post, language: result.language });
+    if (post.status === "held") {
+      const reason = [image ? "Picture: check it before it shows" : "", pic?.categories.length ? "AI noticed: " + pic.categories.join(", ") : "", result.reason].filter(Boolean).join(" · ");
+      await newCase({ type: "review", pseudonym: post.author, postId: post.id, space, reason });
+      const message = image && result.status === "published" ? (await rules()).messages.pictureHeld : result.message;
+      return send(res, 200, { status: "held", message, language: result.language });
     }
     // Possible danger: not shown, a trained adult is told, and the young person can talk to them.
     const { c, token } = await newCase({ type: "danger", pseudonym: post.author, postId: post.id, space, reason: result.reason, text });
@@ -225,7 +261,10 @@ export async function handle(req, res, url, readBody, send) {
     });
     if (!post) return send(res, 404, { error: "Not found" });
     if (action === "report" && post.status === "reported") {
-      await newCase({ type: "review", pseudonym: post.author, postId: post.id, space: post.space, reason: `Reported by ${cleanName(b.by)}` });
+      const why = REPORT_REASONS[b.reason] ? b.reason : "unkind";
+      const c = await newCase({ type: "review", pseudonym: post.author, postId: post.id, space: post.space,
+        reason: `Reported by ${cleanName(b.by)}: ${REPORT_REASONS[why]}` });
+      if (why === "danger" || why === "sexual") await store.update("cases", c.c.id, (x) => { x.urgent = true; return x; });
     }
     return send(res, 200, { ok: true, likes: post.likes });
   }
@@ -282,7 +321,7 @@ export async function handle(req, res, url, readBody, send) {
     }
     if (req.method === "GET" && p === "/api/adult/cases") {
       const posts = new Map((await store.all("posts")).map((x) => [x.id, x]));
-      const rank = (c) => (c.status === "done" ? 2 : 0) + (URGENT.includes(c.type) ? 0 : 1);
+      const rank = (c) => (c.status === "done" ? 2 : 0) + (isUrgent(c) ? 0 : 1);
       const cases = (await store.all("cases"))
         .sort((a, b) => rank(a) - rank(b) || (a.status === "done" ? b.doneAt.localeCompare(a.doneAt) : a.createdAt.localeCompare(b.createdAt)))
         .slice(0, 300).map((c) => forAdult(c, posts));
@@ -320,7 +359,7 @@ export async function handle(req, res, url, readBody, send) {
       if (!c) return send(res, 404, { error: "Not found" });
       if (problem) return send(res, 400, { error: problem });
       if ((action === "publish" || action === "remove") && c.postId) {
-        await store.update("posts", c.postId, (x) => { x.status = action === "publish" ? "published" : "removed"; return x; });
+        await store.update("posts", c.postId, (x) => { x.status = action === "publish" ? "published" : "removed"; if (action === "remove") delete x.image; return x; });
       }
       return send(res, 200, { ok: true });
     }

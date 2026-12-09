@@ -3,12 +3,43 @@
   "danger": {
     "_what": "Posts that may show someone is in danger or being harmed. Never published. Straight to a trained adult; the poster gets help at once.",
     "phrases": [
-      "kill myself", "want to die", "wanna die", "end it all", "unalive myself", "hurt myself", "cutting myself", "self harm", "self-harm", "no reason to live",
-      "ngifuna ukufa", "ndifuna ukufa", "ke batla ho shwa",
-      "kill yourself", "kys",
-      "he will leak", "she will leak", "they will leak", "i will leak", "leak my nudes", "leaked my pics", "shared my nudes", "send more or", "or i will post", "or i'll post", "pay or", "i have your pics",
-      "threatened me", "threatening me", "he hits me", "she hits me", "touched me", "raped", "forced me",
-      "knows where i live", "following me home", "tracking my phone"
+      "kill myself",
+      "want to die",
+      "wanna die",
+      "end it all",
+      "unalive myself",
+      "hurt myself",
+      "cutting myself",
+      "self harm",
+      "self-harm",
+      "no reason to live",
+      "ngifuna ukufa",
+      "ndifuna ukufa",
+      "ke batla ho shwa",
+      "kill yourself",
+      "kys",
+      "he will leak",
+      "she will leak",
+      "they will leak",
+      "i will leak",
+      "leak my nudes",
+      "leaked my pics",
+      "shared my nudes",
+      "send more or",
+      "or i will post",
+      "or i'll post",
+      "pay or",
+      "i have your pics",
+      "threatened me",
+      "threatening me",
+      "he hits me",
+      "she hits me",
+      "touched me",
+      "raped",
+      "forced me",
+      "knows where i live",
+      "following me home",
+      "tracking my phone"
     ]
   },
   "personalInfo": {
@@ -27,13 +58,26 @@
   },
   "unkind": {
     "_what": "Posts that may be unkind. Held for a peer moderator before anyone sees them.",
-    "phrases": ["ugly", "stupid", "loser", "slut", "isifebe", "inja", "fat", "nobody likes you", "go die", "you're trash"]
+    "phrases": [
+      "ugly",
+      "stupid",
+      "loser",
+      "slut",
+      "isifebe",
+      "inja",
+      "fat",
+      "nobody likes you",
+      "go die",
+      "you're trash"
+    ]
   },
   "messages": {
     "danger": "Thank you for telling us. Your post is not shown to others. A trained adult from GRIT will look at it. If you are in danger right now, call Childline on 116 (free, 24 hours) or the GBV Command Centre on 0800 428 428.",
     "personalInfo": "Please take out names, numbers, handles, schools or places that could identify you or someone else, then post again.",
     "unkind": "Your post will be checked by a peer moderator before it shows. Thanks for keeping this space kind.",
     "published": "Posted. Thank you for sharing.",
-    "reported": "Thanks for telling us. The post is hidden until someone checks it."
+    "reported": "Thanks for telling us. The post is hidden until someone checks it.",
+    "pictureHeld": "Thanks! Posts with a picture are checked by a trained adult before they show. This can take a little while.",
+    "pictureBlocked": "We did not post this picture, and it was not saved. If someone is asking you for pictures, or threatening to share yours, it is not your fault. A trained adult can help: open your conversation below. StopNCII.org can also help stop pictures spreading."
   }
 }
