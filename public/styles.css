@@ -142,9 +142,8 @@ blockquote { margin: 8px 0; padding: 8px 10px; background: #f6f6f6; border-radiu
 details.examples { margin-top: 16px; }
 details.examples > summary { cursor: pointer; color: var(--accent); }
 
-/* Language */
-.lang { margin-left: auto; width: auto; padding: 4px 6px; font-size: 13px; border: 1px solid #d1d5db; border-radius: 8px; background: #fff; }
-.lang:not([hidden]) + .panic { margin-left: 8px; }
-.lang-note { margin: 0; padding: 4px 16px; font-size: 12px; background: #f0f6ff; color: #1d4ed8; }
-.lang-note .err, .lang-note.failed .ok { display: none; }
-.lang-note.failed .err { display: inline; }
+
+/* Trained adults: Translate for me */
+.english { background: #fff8e6; border-radius: 6px; padding: 4px 6px; margin: 4px 0; }
+.bubble .link.small { display: block; margin: 2px 0; }
+select.inline { width: auto; display: inline-block; padding: 2px 4px; }

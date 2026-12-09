@@ -54,6 +54,9 @@ careNote: if the post touches on abuse, sexual harm, self-harm, health or scams,
 (Childline 116, free, 24 hours; GBV Command Centre 0800 428 428; a clinic; a trusted adult). Never blame the reader.
 Otherwise leave careNote empty.
 
+Language: write the summary, the lists and careNote in the language the post is written in, as young people speak it.
+If the post is in English, or mixes English with another language, write in simple English.
+
 If you are not sure, say so. Do not give personal medical or legal advice. Do not guess who wrote the post.
 
 The post may also come as pictures: a screenshot, or still frames from a video, in time order.

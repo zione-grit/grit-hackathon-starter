@@ -6,7 +6,8 @@
   "type": "module",
   "scripts": {
     "start": "node server.js",
-    "test-ai": "node scripts/test-ai.mjs"
+    "test-ai": "node scripts/test-ai.mjs",
+    "draft-translations": "node scripts/draft-translations.mjs"
   },
   "engines": {
     "node": ">=20.12"

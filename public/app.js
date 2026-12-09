@@ -5,7 +5,7 @@
 
 const STORE_KEY = "grit-app-v3";
 const screen = document.getElementById("screen");
-let data, guide, msgs, help, worked, state;
+let data, guide, msgs, help, worked, state, tr;
 let poll = null; // the timer that checks for new messages
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -29,8 +29,8 @@ const clock = (iso) => iso ? new Date(iso).toLocaleString([], { day: "numeric", 
 const PSEUDONYMS = ["RiverStone", "NightOwl7", "CitrusSky", "LunaBean", "TinyComet", "SoftThunder", "MapleKite", "GreenTaxi", "QuietFox", "SunnyBolt"];
 
 async function start() {
-  [data, guide, msgs, help, worked] = await Promise.all(
-    ["sample-data", "control-guide", "app-messages", "help-numbers", "what-has-worked"].map((f) => fetch(`data/${f}.json`).then((r) => r.json())));
+  [data, guide, msgs, help, worked, tr] = await Promise.all(
+    ["sample-data", "control-guide", "app-messages", "help-numbers", "what-has-worked", "translations"].map((f) => fetch(`data/${f}.json`).then((r) => r.json())));
   state = { ...freshState(), ...(JSON.parse(localStorage.getItem(STORE_KEY) || "null") || {}) };
   for (const app of PHONE_APPS) state.phone.apps[app] ||= { limit: 0, paused: false };
   window.addEventListener("hashchange", route);
@@ -43,101 +43,26 @@ async function start() {
     if (go) { closeSheet(); location.hash = go.dataset.go; }
   });
   setUpPanic();
+  applyHelpLanguage();
   route();
-  setUpLanguage();
 }
 
-// ---------- Language ----------
-// The young person picks a language at the top. Every word on screen is translated by AI
-// (saved on the server, so each sentence is translated once for everyone), and young people
-// who speak the language can check the translations later.
-// Never translated: what people write (posts, messages), marked class="ugc", and the adults' page.
-let langReady = false, trTimer = null, trBusy = false, trAgain = false;
-const trCache = {};
-const shownText = new WeakMap();  // text node -> { en, shown }
-const shownAttr = new WeakMap();  // element -> { attribute: { en, shown } }
-const NO_TRANSLATE = "script, style, textarea, select, .ugc";
-
-async function setUpLanguage() {
-  const sel = document.getElementById("lang");
-  try {
-    const r = await api("GET", "/api/languages");
-    langReady = r.ready;
-    sel.innerHTML = `<option value="en">English</option>` + Object.entries(r.languages).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join("");
-  } catch { /* no languages: English only */ }
-  if (!langReady) return;
-  sel.hidden = false;
-  sel.value = state.lang || "en";
-  sel.onchange = () => { state.lang = sel.value; save(); applyLanguage(); };
-  new MutationObserver(() => { clearTimeout(trTimer); trTimer = setTimeout(applyLanguage, 120); })
-    .observe(document.querySelector(".phone"), { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["placeholder", "aria-label"] });
-  applyLanguage();
+// ---------- Help messages in other languages ----------
+// Only the short help messages (panic sheet, Talk to someone, what happens to a post), and only
+// languages a speaker has checked (checkedBy in data/translations.json). The rest stays in English,
+// and what people write is never translated.
+const checkedLanguages = () => Object.entries(tr.languages).filter(([, l]) => l.checkedBy && Object.keys(l.text).length);
+const t = (en) => (state.helpLang && tr.languages[state.helpLang]?.checkedBy && tr.languages[state.helpLang].text[en]) || en;
+// Phone numbers in a help message become tap-to-call links.
+const withCalls = (text) => esc(text).replace(/\b(10111|116|0800 428 428)\b/g, (n) => `<a href="tel:${n.replace(/ /g, "")}">${n}</a>`);
+function applyHelpLanguage() {
+  document.querySelectorAll("[data-t]").forEach((el) => { el.dataset.t ||= el.textContent.trim(); el.textContent = t(el.dataset.t); });
 }
-
-function translatable() {
-  const root = document.querySelector(".phone"), items = [];
-  const hasWords = (s) => /\p{L}/u.test(s);
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-  for (let n; (n = walker.nextNode());) {
-    if (n.parentElement.closest(NO_TRANSLATE)) continue;
-    let rec = shownText.get(n);
-    if (!rec || n.nodeValue !== rec.shown) { rec = { en: n.nodeValue, shown: n.nodeValue }; shownText.set(n, rec); }
-    const core = rec.en.trim();
-    if (!hasWords(core)) continue;
-    items.push({ core, apply: (t) => {
-      if (n.nodeValue !== rec.shown) return; // the app changed it meanwhile: next round
-      const v = rec.en.replace(core, t);
-      if (n.nodeValue !== v) n.nodeValue = v;
-      rec.shown = v;
-    } });
-  }
-  for (const el of root.querySelectorAll("[placeholder], [aria-label]")) {
-    if (el.closest(".ugc")) continue;
-    const m = shownAttr.get(el) || {};
-    shownAttr.set(el, m);
-    for (const a of ["placeholder", "aria-label"]) {
-      if (!el.hasAttribute(a)) continue;
-      const cur = el.getAttribute(a);
-      if (!m[a] || cur !== m[a].shown) m[a] = { en: cur, shown: cur };
-      const rec = m[a], core = rec.en.trim();
-      if (!hasWords(core)) continue;
-      items.push({ core, apply: (t) => { if (el.getAttribute(a) !== rec.shown) return; if (el.getAttribute(a) !== t) el.setAttribute(a, t); rec.shown = t; } });
-    }
-  }
-  return items;
-}
-
-async function applyLanguage() {
-  if (!langReady) return;
-  if (trBusy) { trAgain = true; return; }
-  trBusy = true;
-  const note = document.getElementById("langNote");
-  try {
-    const lang = location.hash.startsWith("#adult") ? "en" : state.lang || "en";
-    document.documentElement.lang = lang;
-    const items = translatable();
-    if (lang === "en") { items.forEach((i) => i.apply(i.core)); note.hidden = true; return; }
-    const dict = trCache[lang] ||= JSON.parse(localStorage.getItem("tr-" + lang) || "{}");
-    const need = [...new Set(items.map((i) => i.core).filter((c) => !(c in dict)))];
-    if (need.length) {
-      note.hidden = false;
-      for (let i = 0; i < need.length; i += 100) {
-        const part = need.slice(i, i + 100);
-        const r = await api("POST", "/api/translate", { lang, texts: part });
-        part.forEach((c, j) => { dict[c] = r.translations[j]; });
-      }
-      localStorage.setItem("tr-" + lang, JSON.stringify(dict));
-    }
-    items.forEach((i) => i.apply(dict[i.core] ?? i.core));
-    note.hidden = false;
-    note.classList.remove("failed");
-  } catch {
-    note.hidden = false;
-    note.classList.add("failed");
-  } finally {
-    trBusy = false;
-    if (trAgain) { trAgain = false; applyLanguage(); }
-  }
+// When a post is in a checked language, help messages follow it, unless the young person chose one.
+function followLanguage(name) {
+  if (state.helpLangChosen || !name) return;
+  const hit = checkedLanguages().find(([, l]) => name.toLowerCase().startsWith(l.name.toLowerCase()));
+  if (hit && state.helpLang !== hit[0]) { state.helpLang = hit[0]; save(); applyHelpLanguage(); }
 }
 
 function freshState() {
@@ -182,10 +107,13 @@ function home() {
       <a class="card" href="#talk"><b>Talk to someone</b><span>A trained adult, only if and when you want to</span></a>
     </div>
     <p class="small muted">The leaf at the top is for help and quick exit. We never read your messages or your feed.</p>
+    ${checkedLanguages().length ? `<p class="small">Help messages in <select id="helpLang" class="inline" aria-label="Language for help messages"><option value="">English</option>${checkedLanguages().map(([k, l]) => `<option value="${k}" ${state.helpLang === k ? "selected" : ""}>${esc(l.name)}</option>`).join("")}</select></p>` : ""}
     <details class="small"><summary>My data on this phone</summary>
       <p>Your made-up name, your Control Centre progress and the codes for your conversations are kept only on this phone.</p>
       <button class="link small" id="reset">Clear everything on this phone</button>
     </details>`;
+  const hl = document.getElementById("helpLang");
+  if (hl) hl.onchange = () => { state.helpLang = hl.value; state.helpLangChosen = true; save(); applyHelpLanguage(); };
   document.getElementById("reset").onclick = () => {
     if (!confirm("Clear your name, progress and conversations from this phone? You won't be able to see your old conversations again.")) return;
     localStorage.removeItem(STORE_KEY); state = freshState(); for (const app of PHONE_APPS) state.phone.apps[app] = { limit: 0, paused: false }; save(); home();
@@ -664,16 +592,17 @@ async function space(kind) {
     e.target.disabled = true;
     try {
       const r = await api("POST", "/api/posts", { space: kind, author: state.pseudonym, text, tag: isWorked ? document.getElementById("tag").value : "" });
-      if (r.status === "sent_back") { fb.innerHTML = `<p class="notice">${esc(r.message)}</p>`; return; }
+      followLanguage(r.language);
+      if (r.status === "sent_back") { fb.innerHTML = `<p class="notice">${esc(t(r.message))}</p>`; return; }
       document.getElementById("text").value = "";
       if (r.status === "published") { fb.innerHTML = ""; await load(); return; }
       if (r.status === "with_adult") {
         rememberRequest({ id: r.caseId, token: r.token, type: "danger", createdAt: new Date().toISOString() });
-        fb.innerHTML = `<div class="notice care"><p>${esc(r.message)}</p><p class="small">A trained adult will see it and can reply to you privately.</p>
-          <a href="#talk/${esc(r.caseId)}">Open your conversation</a>${helpNumbers(2)}</div>`;
+        fb.innerHTML = `<div class="notice care"><p>${withCalls(t(r.message))}</p><p class="small">${esc(t("A trained adult will see it and can reply to you privately."))}</p>
+          <a href="#talk/${esc(r.caseId)}">${esc(t("Open your conversation"))}</a>${helpNumbers(2)}</div>`;
         return;
       }
-      fb.innerHTML = `<p class="notice">${esc(r.message)}</p>`;
+      fb.innerHTML = `<p class="notice">${esc(t(r.message))}</p>`;
     } catch (err) { fb.innerHTML = `<p class="notice">${esc(err.message)}</p>`; }
     finally { e.target.disabled = false; }
   };
@@ -703,15 +632,15 @@ const TOPICS = ["Someone is pressuring me", "Pictures of me were shared", "Bully
 async function talk(id) {
   if (id) return conversation(id);
   screen.innerHTML = `
-    <h1>Talk to someone</h1>
-    <p class="muted">Only if you want to. A trained adult at GRIT reads your message and replies here. You don't need to give your real name, and you can stop any time.</p>
-    <p class="note small"><b>In danger right now?</b> Call the police on <a href="tel:10111">10111</a> or Childline on <a href="tel:116">116</a>. This chat is not an emergency service.</p>
+    <h1>${esc(t("Talk to someone"))}</h1>
+    <p class="muted">${esc(t("Only if you want to. A trained adult at GRIT reads your message and replies here. You don't need to give your real name, and you can stop any time."))}</p>
+    <p class="note small">${withCalls(t("In danger right now? Call the police on 10111 or Childline on 116. This chat is not an emergency service."))}</p>
     <div id="mine"></div>
     <div class="compose">
       <p class="small"><b>What's it about?</b> (you can skip this)</p>
       <div class="chips" id="topics">${TOPICS.map((t) => `<button class="chip" data-topic="${esc(t)}">${esc(t)}</button>`).join("")}</div>
       <textarea id="talkText" rows="4" maxlength="1000" placeholder="Write as much or as little as you want."></textarea>
-      <p class="small muted">Please don't share your full name, school, address or pictures.</p>
+      <p class="small muted">${esc(t("Please don't share your full name, school, address or pictures."))}</p>
       <button id="talkSend">Send to a trained adult</button>
       <div id="talkOut" aria-live="polite"></div>
     </div>
@@ -766,7 +695,7 @@ async function conversation(id) {
     if (r.messages.length === count) return;
     count = r.messages.length;
     const chat = document.getElementById("chat");
-    chat.innerHTML = r.messages.map((m) => `<div class="bubble ${m.from}"><p class="ugc">${esc(m.text)}</p><span>${m.from === "adult" ? "Trained adult" : "You"} · ${when(m.at)}</span></div>`).join("");
+    chat.innerHTML = r.messages.map((m) => `<div class="bubble ${m.from}"><p class="ugc">${esc(m.text)}</p><span>${esc(t(m.from === "adult" ? "Trained adult" : "You"))} · ${when(m.at)}</span></div>`).join("");
     chat.lastElementChild?.scrollIntoView({ block: "end" });
   };
   const load = async () => {
@@ -790,6 +719,16 @@ async function conversation(id) {
 const TYPE_LABEL = { alert: "PANIC ALERT", danger: "POSSIBLE DANGER (post)", talk: "Talk to someone", review: "Post check" };
 const OUTCOMES = ["Supported, no further action", "Referred to Childline", "Referred to GBV Command Centre", "Referred to police", "Referred to social worker", "No reply from the young person", "Other"];
 let adultFilter = "open";
+// "Translate for me": a young person's words in English, for the adult only. Kept while the page is open.
+const adultTexts = new Map(), adultEnglish = new Map();
+let canTranslate = null;
+function translateLink(key, text) {
+  adultTexts.set(key, text);
+  if (!canTranslate) return "";
+  const done = adultEnglish.get(key);
+  return done ? `<p class="english small"><b>In English</b>${done.language ? " (from " + esc(done.language) + ")" : ""}: ${esc(done.english)}</p>`
+    : `<button class="link small" data-tr="${esc(key)}">Translate for me</button>`;
+}
 
 async function adult() {
   const token = sessionStorage.getItem("adultToken");
@@ -798,6 +737,7 @@ async function adult() {
   try { r = await api("GET", "/api/adult/cases", null, token); }
   catch (err) { if (err.status === 401) { sessionStorage.removeItem("adultToken"); return adultLogin(); } screen.innerHTML = `<p>${esc(err.message)}</p>`; return; }
   const { me, cases } = r;
+  if (canTranslate === null) canTranslate = await api("GET", "/api/status").then((x) => x.translate).catch(() => false);
   const open = cases.filter((c) => c.status !== "done");
   const lists = { open, mine: open.filter((c) => c.takenBy === me), done: cases.filter((c) => c.status === "done") };
   const newUrgent = open.filter((c) => c.status === "new" && ["alert", "danger"].includes(c.type)).length;
@@ -827,6 +767,11 @@ async function adult() {
     catch (err) { alert(err.message); }
     adult();
   });
+  screen.querySelectorAll("[data-tr]").forEach((b) => b.onclick = async () => {
+    b.disabled = true; b.textContent = "Translating…";
+    try { adultEnglish.set(b.dataset.tr, await api("POST", "/api/adult/translate", { text: adultTexts.get(b.dataset.tr) }, token)); b.outerHTML = translateLink(b.dataset.tr, adultTexts.get(b.dataset.tr)); }
+    catch (err) { b.disabled = false; b.textContent = "Translate for me"; alert(err.message); }
+  });
   clearInterval(poll);
   poll = setInterval(() => {
     const typing = document.activeElement?.matches?.("textarea, select");
@@ -847,8 +792,8 @@ function caseCard(c, me, isOpen, draft = "") {
       ${c.topic ? `<br><span class="small muted">About: ${esc(c.topic)}</span>` : ""}
     </summary>
     ${c.reason ? `<p class="small muted">${esc(c.reason)}${c.space ? " · in " + (c.space === "worked" ? "What Has Worked" : "Social Space") : ""}</p>` : ""}
-    ${c.post && !chat ? `<blockquote>${esc(c.post.text)}</blockquote>` : ""}
-    ${chat ? `<div class="chat">${c.messages.map((m) => `<div class="bubble ${m.from === "adult" ? "adult" : "young"}"><p>${esc(m.text)}</p><span>${m.from === "adult" ? esc(m.name) : esc(c.pseudonym)} · ${clock(m.at)}</span></div>`).join("") || `<p class="small muted">No messages yet.</p>`}</div>
+    ${c.post && !chat ? `<blockquote>${esc(c.post.text)}</blockquote>${translateLink(c.id + ":post", c.post.text)}` : ""}
+    ${chat ? `<div class="chat">${c.messages.map((m, i) => `<div class="bubble ${m.from === "adult" ? "adult" : "young"}"><p>${esc(m.text)}</p>${m.from === "adult" ? "" : translateLink(c.id + ":" + i, m.text)}<span>${m.from === "adult" ? esc(m.name) : esc(c.pseudonym)} · ${clock(m.at)}</span></div>`).join("") || `<p class="small muted">No messages yet.</p>`}</div>
       <textarea data-reply="${esc(c.id)}" rows="2" placeholder="Reply to ${esc(c.pseudonym)}">${esc(draft)}</textarea>
       <div class="row"><button data-act="message" data-id="${esc(c.id)}">Send reply</button></div>` : ""}
     <div class="row">
@@ -898,7 +843,7 @@ function setUpPanic() {
       const r = await api("POST", "/api/alert", { pseudonym: state.pseudonym });
       rememberRequest({ id: r.caseId, token: r.token, type: "alert", createdAt: r.request.createdAt });
       closeSheet(); location.hash = "talk/" + r.caseId;
-    } catch (err) { out.textContent = err.message + " Please call Childline on 116."; }
+    } catch (err) { out.textContent = err.message + " " + t("Please call Childline on 116."); }
     finally { e.target.disabled = false; }
   };
   const exit = () => { closeSheet(); cover.hidden = false; document.title = "Weather"; };

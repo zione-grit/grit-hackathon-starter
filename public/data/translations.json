@@ -1,0 +1,45 @@
+{
+  "_about": "Help messages in other languages. Only the short messages that matter when someone is scared: the panic sheet, Talk to someone, and what happens to a post. 'npm run draft-translations -- zu' asks the AI for drafts of any missing ones. A speaker of the language (ideally a young person) then checks every line, corrects it, and writes their name in checkedBy and the date in checkedOn. Until checkedBy is filled in, the app does not show that language. Everything else in the app stays in English, and what young people write is never translated.",
+  "strings": [
+    "Need help?",
+    "Press the panic button",
+    "A trained adult at GRIT sees it and replies to you in this app. It does not call the police: in danger right now, call 10111.",
+    "Quick exit (hide this app)",
+    "Talk to someone",
+    "Close",
+    "Please call Childline on 116.",
+    "A trained adult will see it and can reply to you privately.",
+    "Open your conversation",
+    "Only if you want to. A trained adult at GRIT reads your message and replies here. You don't need to give your real name, and you can stop any time.",
+    "In danger right now? Call the police on 10111 or Childline on 116. This chat is not an emergency service.",
+    "Please don't share your full name, school, address or pictures.",
+    "Trained adult",
+    "You"
+  ],
+  "languages": {
+    "zu": {
+      "name": "isiZulu",
+      "checkedBy": "",
+      "checkedOn": "",
+      "text": {}
+    },
+    "xh": {
+      "name": "isiXhosa",
+      "checkedBy": "",
+      "checkedOn": "",
+      "text": {}
+    },
+    "st": {
+      "name": "Sesotho",
+      "checkedBy": "",
+      "checkedOn": "",
+      "text": {}
+    },
+    "af": {
+      "name": "Afrikaans",
+      "checkedBy": "",
+      "checkedOn": "",
+      "text": {}
+    }
+  }
+}

@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 import { MODEL, MAX_POST_CHARS, MAX_BODY_BYTES, client, aiAnswer, demoAnswer, findDemo, fixedReply, readMedia } from "./factcheck.js";
 import { initCommunity, handle, adultsReady, storeKind } from "./community.js";
 import { secondThought } from "./secondthought.js";
-import { LANGUAGES, translate, translateReady } from "./translate.js";
+import { translateReady } from "./translate.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(here, "public");
@@ -50,18 +50,6 @@ function allowCheck(req) {
   return "";
 }
 
-// Translation requests: each screen asks once; already-translated words cost nothing.
-const translateHits = new Map();
-function translationAllowed(req) {
-  const addr = clientAddress(req), now = Date.now();
-  const recent = (translateHits.get(addr) || []).filter((t) => now - t < 3_600_000);
-  if (recent.length >= 400) return false;
-  recent.push(now);
-  translateHits.set(addr, recent);
-  if (translateHits.size > 5000) translateHits.clear();
-  return true;
-}
-
 async function readBody(req, max = 20_000) {
   const chunks = [];
   let size = 0;
@@ -83,7 +71,7 @@ const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, "http://x");
     if (url.pathname.startsWith("/api/") && url.pathname !== "/api/factcheck") {
       if (req.method === "GET" && url.pathname === "/api/status") {
-        return send(res, 200, { ai: !!client, adults: adultsReady(), storage: storeKind() });
+        return send(res, 200, { ai: !!client, translate: translateReady(), adults: adultsReady(), storage: storeKind() });
       }
       if (req.method === "GET" && url.pathname === "/api/topics") return send(res, 200, { topics: await readTopics() });
       if (req.method === "POST" && url.pathname === "/api/secondthought") {
@@ -93,21 +81,6 @@ const server = http.createServer(async (req, res) => {
         const limited = client ? allowCheck(req) : "";
         if (limited) return send(res, 429, { error: limited });
         return send(res, 200, await secondThought(text));
-      }
-      if (req.method === "GET" && url.pathname === "/api/languages") {
-        return send(res, 200, { ready: translateReady(), languages: LANGUAGES });
-      }
-      if (req.method === "POST" && url.pathname === "/api/translate") {
-        const body = await readBody(req, 100_000);
-        if (!LANGUAGES[body.lang]) return send(res, 400, { error: "Unknown language." });
-        if (!translateReady()) return send(res, 503, { error: "Translation isn't available right now." });
-        if (!translationAllowed(req)) return send(res, 429, { error: "Too many requests. Try again later." });
-        const texts = (Array.isArray(body.texts) ? body.texts : []).slice(0, 120).map((t) => String(t).slice(0, 800));
-        try { return send(res, 200, { translations: await translate(body.lang, texts) }); }
-        catch (err) {
-          console.error("Translation failed:", err.message);
-          return send(res, err.status || 503, { error: "Translation isn't available right now." });
-        }
       }
       const answered = await handle(req, res, url, (r) => readBody(r, 20_000), send);
       if (answered === false) return send(res, 404, { error: "Not found" });
