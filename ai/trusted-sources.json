@@ -1,0 +1,15 @@
+{
+  "_note": "The only websites the app and the AI may point to. The server removes any other link. An adult checks each one before it is added.",
+  "sources": [
+    { "name": "Africa Check", "url": "https://africacheck.org", "for": "Fact-checks of claims in Africa" },
+    { "name": "Childline South Africa", "url": "https://www.childlinesa.org.za", "for": "Help for anyone under 18" },
+    { "name": "Film and Publication Board", "url": "https://www.fpb.org.za", "for": "Harmful content; pictures shared without consent" },
+    { "name": "Take It Down", "url": "https://takeitdown.ncmec.org", "for": "Helps stop sexual pictures of under-18s spreading online" },
+    { "name": "StopNCII", "url": "https://stopncii.org", "for": "Helps stop intimate pictures of adults (18 and over) spreading" },
+    { "name": "National Department of Health", "url": "https://www.health.gov.za", "for": "Health facts, HIV" },
+    { "name": "World Health Organization", "url": "https://www.who.int", "for": "Health facts" },
+    { "name": "SASSA", "url": "https://www.sassa.gov.za", "for": "Checking grant claims" },
+    { "name": "Department of Basic Education", "url": "https://www.education.gov.za", "for": "Checking school news" },
+    { "name": "SADAG", "url": "https://www.sadag.org", "for": "Mental health support" }
+  ]
+}

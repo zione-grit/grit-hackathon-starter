@@ -1,0 +1,32 @@
+{
+  "_note": "Draft words for help notes, fixed replies and the panic sheet. UX and the young people check the tone.",
+  "panicSheet": {
+    "title": "Need help?",
+    "alert": "Send alert",
+    "quickExit": "Quick exit (hide this app)",
+    "talk": "Talk to someone",
+    "numbers": "Childline 116 (free, 24 hours) · GBV Command Centre 0800 428 428"
+  },
+  "factCheck": {
+    "intro": "Share or paste a post to check it. We never read your feed or your messages.",
+    "aiWarning": "Checked by AI. AI can be wrong.",
+    "uploadWarning": "Made-up posts only. Crop out names and faces. Never add nude or sexual pictures of anyone.",
+    "heard": "What we heard (written by a machine, so it may have mistakes)"
+  },
+  "fixedReplies": {
+    "noAi": "We can't check this right now. Try again later, or check it on Africa Check.",
+    "tooBig": "This file is too big to check. Voice notes and videos: up to about 3 minutes. For a longer video, take a screenshot with its caption.",
+    "notHeard": "We couldn't hear clear words in this, so we couldn't check it. Try a clearer recording, or type what it says.",
+    "limited": "You've checked a lot of posts. Try again a bit later.",
+    "declined": "We can't check this one. If it is a private or sexual picture of you or someone else, please don't share it any further. If someone is threatening to share pictures of you, it's not your fault: call Childline on 116 (free, 24 hours).",
+    "error": "Something went wrong. Try again in a minute."
+  },
+  "careNotes": {
+    "sextortion": "It's not your fault. Don't send more and don't pay. Childline 116 (free, 24 hours) can help.",
+    "picturesShared": "You can get help to have pictures taken down: Childline 116, or Take It Down for anyone under 18.",
+    "bullying": "You don't have to deal with this alone. Childline 116 is free, any time.",
+    "health": "A clinic can help, for free. HIV tests and treatment are free at government clinics.",
+    "scam": "If you already shared your details, tell a trusted adult and call your network straight away.",
+    "danger": "If you are in danger right now, call the police on 10111 or Childline on 116."
+  }
+}

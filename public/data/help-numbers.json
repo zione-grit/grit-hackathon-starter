@@ -1,0 +1,12 @@
+{
+  "_note": "Shown in the app. EVERY number must be checked by an adult (call it or check the official website) before it goes live. A wrong number on a safety app is the worst mistake we can make.",
+  "checkedBy": "",
+  "checkedOn": "",
+  "numbers": [
+    { "name": "Childline", "number": "116", "when": "Free, 24 hours", "for": "Anyone under 18, about anything" },
+    { "name": "GBV Command Centre", "number": "0800 428 428", "when": "Free, 24 hours", "for": "Gender-based violence, including online" },
+    { "name": "Police emergency (SAPS)", "number": "10111", "when": "24 hours", "for": "Danger right now, or to report a crime" },
+    { "name": "SADAG Suicide Crisis Helpline", "number": "0800 567 567", "when": "Free, 24 hours", "for": "Feeling like giving up, or worried about a friend" },
+    { "name": "Poison Information Helpline", "number": "0861 555 777", "when": "24 hours", "for": "Someone swallowed something dangerous" }
+  ]
+}

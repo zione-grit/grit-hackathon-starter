@@ -1,23 +1,38 @@
-// GRIT hackathon starter app. Plain JavaScript, no build step.
-// All data is fake and stays in this browser (localStorage). Nothing is sent anywhere
-// except the post text you choose to Fact-Check, which goes to our own server.
+// GRIT youth safety app. Plain JavaScript, no build step.
+// On this phone only (localStorage): your made-up name, Control Centre progress, phone plan,
+// and the secret codes for your own conversations with a trained adult.
+// Sent to our server only when you choose: a post to check, a post to share, a message to a trained adult.
 
-const STORE_KEY = "grit-starter-v2";
+const STORE_KEY = "grit-app-v3";
 const screen = document.getElementById("screen");
-let data, rules, guide, state;
+let data, guide, msgs, help, worked, state;
+let poll = null; // the timer that checks for new messages
 
-const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const save = () => localStorage.setItem(STORE_KEY, JSON.stringify(state));
+const api = async (method, url, body, token) => {
+  const r = await fetch(url, { method, headers: { "Content-Type": "application/json", ...(token ? { Authorization: "Bearer " + token } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  const out = await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error(out.error || "Something went wrong. Try again in a minute."), { status: r.status });
+  return out;
+};
+const when = (iso) => {
+  if (!iso) return "";
+  const d = new Date(iso), mins = Math.round((Date.now() - d) / 60000);
+  if (mins < 1) return "just now";
+  if (mins < 60) return `${mins} min ago`;
+  if (mins < 24 * 60) return `${Math.round(mins / 60)} h ago`;
+  return d.toLocaleDateString([], { day: "numeric", month: "short" }) + " " + d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+};
+const clock = (iso) => iso ? new Date(iso).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
 
-const PSEUDONYMS = ["RiverStone", "NightOwl7", "CitrusSky", "LunaBean", "TinyComet", "SoftThunder", "MapleKite", "GreenTaxi"];
+const PSEUDONYMS = ["RiverStone", "NightOwl7", "CitrusSky", "LunaBean", "TinyComet", "SoftThunder", "MapleKite", "GreenTaxi", "QuietFox", "SunnyBolt"];
 
 async function start() {
-  [data, rules, guide] = await Promise.all([
-    fetch("data/sample-data.json").then((r) => r.json()),
-    fetch("data/moderation-rules.json").then((r) => r.json()),
-    fetch("data/control-guide.json").then((r) => r.json()),
-  ]);
-  state = JSON.parse(localStorage.getItem(STORE_KEY) || "null") || freshState();
+  [data, guide, msgs, help, worked] = await Promise.all(
+    ["sample-data", "control-guide", "app-messages", "help-numbers", "what-has-worked"].map((f) => fetch(`data/${f}.json`).then((r) => r.json())));
+  state = { ...freshState(), ...(JSON.parse(localStorage.getItem(STORE_KEY) || "null") || {}) };
+  for (const app of PHONE_APPS) state.phone.apps[app] ||= { limit: 0, paused: false };
   window.addEventListener("hashchange", route);
   document.getElementById("tabs").addEventListener("click", (e) => {
     const t = e.target.closest("button[data-tab]");
@@ -32,52 +47,80 @@ async function start() {
 }
 
 function freshState() {
-  const apps = {};
-  for (const app of ["Instagram", "TikTok", "Facebook"]) apps[app] = { limit: 60, paused: false };
   return {
     pseudonym: PSEUDONYMS[Math.floor(Math.random() * PSEUDONYMS.length)],
-    done: {},
-    goal: "all",
-    openApp: "Instagram",
-    phone: { apps, bedtime: "Off" },
-    social: data.socialPosts.map((p) => ({ ...p })),
-    worked: data.workedPosts.map((p) => ({ ...p })),
-    queue: [],
+    done: {}, goal: "all", openApp: "Instagram",
+    phone: { apps: {}, bedtime: "Off", device: "android" },
+    liked: {},
+    myRequests: [], // [{ id, token, type, createdAt }]
   };
 }
 
 function route() {
-  const tab = (location.hash || "#home").slice(1);
-  const views = { home, control, factcheck, social: () => space("social"), worked: () => space("worked"), talk, adult };
-  (views[tab] || home)();
-  document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === tab));
+  clearInterval(poll);
+  const [tab, arg] = (location.hash || "#home").slice(1).split("/");
+  const views = { home, control, factcheck, second, guides, social: () => space("social"), worked: () => space("worked"), talk, adult };
+  if (tab !== "adult" && document.title !== "Weather") document.title = "Safe Space";
+  (views[tab] || home)(arg);
+  const tabFor = { second: "factcheck", guides: "home", talk: "home" }[tab] || tab;
+  document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === tabFor));
   screen.focus();
+}
+
+function helpNumbers(n = 3) {
+  return `<ul class="numbers">${help.numbers.slice(0, n).map((h) =>
+    `<li><a href="tel:${esc(h.number.replace(/\s/g, ""))}"><b>${esc(h.name)}: ${esc(h.number)}</b></a><span>${esc(h.when)} · ${esc(h.for)}</span></li>`).join("")}</ul>`;
 }
 
 // ---------- Home ----------
 function home() {
+  const waiting = state.myRequests.length;
   screen.innerHTML = `
     <h1>Hi ${esc(state.pseudonym)}</h1>
-    <p class="muted">You are in control here. Nothing in this prototype is real or sent anywhere.</p>
+    <p class="muted">You are in control here. We never read your messages or your feed, and you never use your real name.</p>
+    ${waiting ? `<a class="card mine" href="#talk"><b>Your conversations (${waiting})</b><span>See replies from a trained adult</span></a>` : ""}
     <div class="cards">
-      <a class="card" href="#control"><b>Control Centre</b><span>Your settings across your apps</span></a>
-      <a class="card" href="#factcheck"><b>Fact-Check</b><span>Is this post true?</span></a>
-      <a class="card" href="#social"><b>Social Space</b><span>Talk with others, by pseudonym</span></a>
-      <a class="card" href="#worked"><b>What Has Worked</b><span>Tips from people who've been there</span></a>
-      <a class="card" href="#talk"><b>Talk to someone</b><span>Only if and when you want to</span></a>
-      <div class="card locked"><b>Second Thought</b><span>Under ethical review. Not built. This app does not read your messages.</span></div>
+      <a class="card" href="#control"><b>Control Centre</b><span>Safety settings in Instagram, TikTok, Facebook and WhatsApp, and limits on your phone</span></a>
+      <a class="card" href="#factcheck"><b>Fact-Check</b><span>Is this post true? Paste it, or add a screenshot or voice note</span></a>
+      <a class="card" href="#second"><b>Second Thought</b><span>Paste a message before you send it, and get a second opinion</span></a>
+      <a class="card" href="#social"><b>Social Space</b><span>Talk with others, under a made-up name</span></a>
+      <a class="card" href="#worked"><b>What Has Worked</b><span>Tips from young people who've been there</span></a>
+      <a class="card" href="#guides"><b>Guides</b><span>Sextortion, scams, bullying, fake news and more</span></a>
+      <a class="card" href="#talk"><b>Talk to someone</b><span>A trained adult, only if and when you want to</span></a>
     </div>
-    <p class="small muted">The leaf button at the top is help and quick exit. You can also press Esc twice.</p>
-    <button class="link" id="reset">Reset demo data</button>`;
-  document.getElementById("reset").onclick = () => { localStorage.removeItem(STORE_KEY); state = freshState(); save(); home(); };
+    <p class="small muted">The leaf button at the top is help and quick exit. On a computer you can also press Esc twice.</p>
+    <details class="small"><summary>My data on this phone</summary>
+      <p>Your made-up name, your Control Centre progress and the codes for your conversations are kept only on this phone.</p>
+      <button class="link small" id="reset">Clear everything on this phone</button>
+    </details>`;
+  document.getElementById("reset").onclick = () => {
+    if (!confirm("Clear your name, progress and conversations from this phone? You won't be able to see your old conversations again.")) return;
+    localStorage.removeItem(STORE_KEY); state = freshState(); for (const app of PHONE_APPS) state.phone.apps[app] = { limit: 0, paused: false }; save(); home();
+  };
 }
 
 // ---------- Control Centre ----------
-// We can't change Instagram, TikTok or Facebook for the young person (see docs/02).
+// We can't change Instagram, TikTok, Facebook or WhatsApp for the young person (see docs/02).
 // So the Control Centre is a guided checklist: what each setting does, exactly where it is,
-// and "I've done this". The text lives in data/control-guide.json so the UX and Content team
-// can change it without touching code. The "On your phone" part is a mock of what the phone itself can do.
-const PHONE_APPS = ["Instagram", "TikTok", "Facebook"];
+// and "I've done this". The text lives in data/control-guide.json.
+// The phone part: the young person makes a plan here, and their phone's own settings
+// (Digital Wellbeing on Android, Screen Time on iPhone) do the limiting.
+const PHONE_APPS = ["Instagram", "TikTok", "Facebook", "WhatsApp"];
+const APP_LINKS = { Instagram: "https://www.instagram.com/", TikTok: "https://www.tiktok.com/", Facebook: "https://www.facebook.com/", WhatsApp: "https://wa.me/" };
+const PHONE_STEPS = {
+  android: {
+    name: "Android",
+    limit: ["Settings", "Digital Wellbeing & parental controls", "Dashboard", "Pick the app", "App timer: set the minutes"],
+    pause: ["Settings", "Digital Wellbeing & parental controls", "Focus mode", "Choose the apps to pause", "Turn on now"],
+    quiet: ["Settings", "Digital Wellbeing & parental controls", "Bedtime mode", "Set the times"],
+  },
+  iphone: {
+    name: "iPhone",
+    limit: ["Settings", "Screen Time", "App Limits", "Add Limit", "Pick the app and set the time"],
+    pause: ["Settings", "Screen Time", "Downtime", "Turn on until tomorrow"],
+    quiet: ["Settings", "Focus", "Sleep (or Do Not Disturb)", "Set a schedule"],
+  },
+};
 
 function control() {
   const goal = state.goal || "all";
@@ -85,80 +128,90 @@ function control() {
   const doneCount = all.filter((s) => state.done[s.id]).length;
   const pct = Math.round((doneCount / all.length) * 100);
   const show = (s) => goal === "all" || s.goals.includes(goal);
+  const dev = PHONE_STEPS[state.phone.device] || PHONE_STEPS.android;
+  const path = (steps) => `<ol class="path small">${steps.map((p) => `<li>${esc(p)}</li>`).join("")}</ol>`;
   screen.innerHTML = `
     <h1>Control Centre</h1>
-    <p class="muted">You decide how your apps work for you. We can't change your apps for you, so we show you exactly where each setting is, and you switch it.</p>
+    <p class="muted">You decide how your apps work for you. We show you exactly where each setting is, and you switch it. No adult can change this for you here.</p>
     <div class="progress" aria-label="Your safety check">
       <div class="bar"><span style="width:${pct}%"></span></div>
       <p class="small"><b>${doneCount} of ${all.length}</b> steps done</p>
     </div>
     <p class="small"><b>What do you want today?</b></p>
     <div class="chips">${guide.goals.map((g) => `<button class="chip ${g.id === goal ? "on" : ""}" data-goal="${g.id}">${esc(g.title)}</button>`).join("")}</div>
-    <p class="note small">${esc(guide.teenNote)}</p>
+    ${guide.teenNote ? `<p class="note small">${esc(guide.teenNote)}</p>` : ""}
     ${Object.entries(guide.apps).map(([app, steps]) => {
       const list = steps.filter(show);
       if (!list.length) return "";
       const d = steps.filter((s) => state.done[s.id]).length;
-      return `<details class="app-card" ${state.openApp === app ? "open" : ""} data-appcard="${app}">
-        <summary>${app} <span class="small muted">${d} of ${steps.length} done</span></summary>
-        ${list.map(stepCard).join("")}
+      return `<details class="app-card" ${state.openApp === app ? "open" : ""} data-appcard="${esc(app)}">
+        <summary>${esc(app)} <span class="small muted">${d} of ${steps.length} done</span></summary>
+        ${list.map((s) => stepCard(s, app)).join("")}
       </details>`;
     }).join("")}
+    ${guide.ageNote ? `<p class="small muted">${esc(guide.ageNote)}</p>` : ""}
+
     <h2 class="section">On your phone</h2>
-    <p class="small muted">Your phone itself can set time limits and pause apps. <span class="badge r-phone">Phone can do this</span> A real version needs Apple or Google permission, so this part is a demo.</p>
+    <p class="small muted">Make your plan here. Your phone's own settings do the limiting, and nobody else can see your plan.</p>
+    <div class="chips">${Object.entries(PHONE_STEPS).map(([k, v]) => `<button class="chip ${k === state.phone.device ? "on" : ""}" data-device="${k}">${v.name}</button>`).join("")}</div>
     ${PHONE_APPS.map(phoneRow).join("")}
+    <details class="small"><summary>How to set a time limit on ${dev.name}</summary>${path(dev.limit)}</details>
+    <details class="small"><summary>How to pause apps on ${dev.name}</summary>${path(dev.pause)}</details>
     <div class="setting">
       <label for="bedtime">Quiet hours (no notifications)</label>
       <select id="bedtime">${["Off", "21:00 to 06:00", "22:00 to 06:00", "23:00 to 07:00"].map((o) => `<option ${o === state.phone.bedtime ? "selected" : ""}>${o}</option>`).join("")}</select>
+      <details class="small"><summary>How to set quiet hours on ${dev.name}</summary>${path(dev.quiet)}</details>
     </div>
+    <div class="plan" id="plan">${planText()}</div>
     <div class="step widget">
       <b>Help on your home screen</b>
-      <p class="small">Add a small help button to your phone's home screen, so help is one tap away even when you're in another app. It can look like an ordinary app, so nobody looking over your shoulder knows what it is.</p>
-      <button class="link small" id="widgetHow">Show me how</button>
-      <p class="small how-text" id="widgetText" hidden>Demo: in the real app you would press and hold your home screen, tap Widgets (or "+"), and pick our app. On Android it can also be a quick-settings tile; on iPhone, a Shortcut or the Action Button.</p>
+      <p class="small">Add this app to your home screen, so help is one tap away. In your browser's menu, tap "Add to Home screen".</p>
     </div>
-    <p class="small muted">${esc(guide.checkedNote)}</p>
+    <p class="small muted">${esc(guide.checkedNote || "")}</p>
     <p class="saved small muted" id="saved" aria-live="polite"></p>`;
 
   screen.querySelectorAll("[data-goal]").forEach((b) => b.onclick = () => { state.goal = b.dataset.goal; save(); control(); });
+  screen.querySelectorAll("[data-device]").forEach((b) => b.onclick = () => { state.phone.device = b.dataset.device; save(); control(); });
   screen.querySelectorAll("[data-appcard]").forEach((d) => d.addEventListener("toggle", () => { if (d.open) { state.openApp = d.dataset.appcard; save(); } }));
   screen.querySelectorAll("button.where").forEach((b) => b.onclick = () => b.nextElementSibling.hidden = !b.nextElementSibling.hidden);
-  screen.querySelectorAll("button.open-app").forEach((b) => b.onclick = () => {
-    b.parentElement.querySelector(".open-msg").textContent = `Demo: in the real app this would open ${b.dataset.app} on this setting.`;
-  });
-  screen.querySelectorAll("input[data-done]").forEach((c) => c.onchange = () => {
-    state.done[c.dataset.done] = c.checked; save(); control();
-  });
+  screen.querySelectorAll("input[data-done]").forEach((c) => c.onchange = () => { state.done[c.dataset.done] = c.checked; save(); control(); });
   screen.querySelectorAll("[data-phone]").forEach((el) => el.addEventListener("input", onPhone));
   document.getElementById("bedtime").onchange = (e) => { state.phone.bedtime = e.target.value; save(); savedMsg("Quiet hours"); };
-  document.getElementById("widgetHow").onclick = () => { const t = document.getElementById("widgetText"); t.hidden = !t.hidden; };
 }
 
-function stepCard(s) {
-  const app = s.id.startsWith("ig") ? "Instagram" : s.id.startsWith("tt") ? "TikTok" : "Facebook";
+function stepCard(s, app) {
   const done = !!state.done[s.id];
   return `<div class="step ${done ? "done" : ""}">
-      <label class="done-box"><input type="checkbox" data-done="${s.id}" ${done ? "checked" : ""}> <b>${esc(s.title)}</b></label>
+      <label class="done-box"><input type="checkbox" data-done="${esc(s.id)}" ${done ? "checked" : ""}> <b>${esc(s.title)}</b></label>
       <p class="small">${esc(s.what)}</p>
       <div class="row">
         <button class="link small where">Show me where</button>
         <ol class="path small" hidden>${s.path.map((p) => `<li>${esc(p)}</li>`).join("")}</ol>
       </div>
-      <div class="row"><button class="small open-app" data-app="${app}">Open ${app}</button> <span class="badge r-guide" title="We show you how. You switch it in the app.">You switch it</span></div>
-      <p class="small muted open-msg" aria-live="polite"></p>
+      ${APP_LINKS[app] ? `<div class="row"><a class="small open-app" href="${APP_LINKS[app]}" target="_blank" rel="noopener">Open ${esc(app)}</a> <span class="badge r-guide">You switch it</span></div>` : ""}
     </div>`;
 }
 
 function phoneRow(app) {
   const p = state.phone.apps[app];
   return `<div class="setting">
-      <label>${app}</label>
+      <label>${esc(app)}</label>
       <div class="row">
-        <input type="range" min="0" max="240" step="15" value="${p.limit}" data-phone="${app}" data-key="limit" aria-label="${app} daily limit">
+        <input type="range" min="0" max="240" step="15" value="${p.limit}" data-phone="${esc(app)}" data-key="limit" aria-label="${esc(app)} daily limit">
         <output>${p.limit === 0 ? "No limit" : p.limit + " min a day"}</output>
       </div>
-      <label class="small"><input type="checkbox" data-phone="${app}" data-key="paused" ${p.paused ? "checked" : ""}> Pause ${app} for now</label>
+      <label class="small"><input type="checkbox" data-phone="${esc(app)}" data-key="paused" ${p.paused ? "checked" : ""}> Pause ${esc(app)} for now</label>
     </div>`;
+}
+
+function planText() {
+  const lines = PHONE_APPS.map((a) => {
+    const p = state.phone.apps[a];
+    if (p.paused) return `Pause ${a}`;
+    return p.limit ? `${a}: ${p.limit} min a day` : "";
+  }).filter(Boolean);
+  if (state.phone.bedtime !== "Off") lines.push(`Quiet hours: ${state.phone.bedtime}`);
+  return lines.length ? `<b>My plan</b><ul class="small">${lines.map((l) => `<li>${esc(l)}</li>`).join("")}</ul><p class="small muted">Now set it on your phone, using the steps above.</p>` : "";
 }
 
 function onPhone(e) {
@@ -166,9 +219,10 @@ function onPhone(e) {
   if (el.type === "checkbox") p.paused = el.checked;
   else { p.limit = Number(el.value); el.nextElementSibling.textContent = p.limit === 0 ? "No limit" : p.limit + " min a day"; }
   save(); savedMsg(el.dataset.phone);
+  document.getElementById("plan").innerHTML = planText();
 }
 
-function savedMsg(what) { document.getElementById("saved").textContent = `Saved: ${what} (in this prototype only).`; }
+function savedMsg(what) { document.getElementById("saved").textContent = `Saved on this phone: ${what}.`; }
 
 // ---------- Fact-Check ----------
 // Text, screenshots, voice notes and videos. Pictures are made smaller on the phone before
@@ -182,7 +236,8 @@ function factcheck() {
   ownFiles = [];
   screen.innerHTML = `
     <h1>Fact-Check</h1>
-    <p class="muted">Tap a post to check it. In a real app you would share a post to us. We never read your feed.</p>
+    <p class="muted">${esc(msgs.factCheck.intro)}</p>
+    <p class="small muted">Try a sample post, or check your own at the bottom.</p>
     ${data.factCheckPosts.map((p) => `
       <article class="post">
         <p class="meta">${esc(p.author)} · ${esc(p.app)}</p>
@@ -193,14 +248,14 @@ function factcheck() {
         <div class="result" id="r-${p.id}" aria-live="polite"></div>
       </article>`).join("")}
     <article class="post">
-      <p class="meta">Try your own (made-up) post</p>
-      <textarea id="ownPost" rows="3" maxlength="2000" placeholder="Type or paste the words of a made-up post, or its caption."></textarea>
+      <p class="meta">Check your own post</p>
+      <textarea id="ownPost" rows="3" maxlength="2000" placeholder="Paste the words of the post, or its caption."></textarea>
       <label class="upload">
         <input type="file" id="ownFile" accept="image/*,audio/*,video/*,.opus,.ogg,.m4a" multiple hidden>
         + Add a screenshot, voice note or video
       </label>
       <div id="ownPreview" class="preview"></div>
-      <p class="small muted">Made-up posts only. Crop out names and faces. Never add nude or sexual pictures of anyone.
+      <p class="small muted">Crop out names and faces. Never add nude or sexual pictures of anyone.
         If someone is threatening you with pictures, <button class="link small" data-go="talk">talk to someone</button>.</p>
       <button class="check" data-id="own">Fact-check this</button>
       <div class="result" id="r-own" aria-live="polite"></div>
@@ -325,7 +380,7 @@ async function runCheck(btn) {
     const r = await fetch("/api/factcheck", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, ...media }) }).then((x) => x.json());
     if (r.error) throw new Error(r.error);
     const list = (title, items, cls) => items.length ? `<h3 class="${cls}">${title}</h3><ul>${items.map((i) => `<li>${esc(i)}</li>`).join("")}</ul>` : "";
-    const footer = { ai: "Checked by AI. AI can be wrong.", demo: "Demo answer, written in advance.", fixed: "The AI could not check this, so this reply was written in advance." }[r.mode] || "";
+    const footer = { ai: "Checked by AI. AI can be wrong.", demo: "Answer written in advance by our team.", fixed: "The AI could not check this, so this reply was written in advance." }[r.mode] || "";
     out.innerHTML = `
       <p><b>${esc(r.summary)}</b></p>
       ${list("What's accurate", r.accurate, "ok")}
@@ -337,115 +392,346 @@ async function runCheck(btn) {
       ${media.kind === "video" && media.images.length ? `<details class="small"><summary>What the AI looked at</summary>${media.images.map((src) => `<img class="thumb" src="${src}" alt="A still from the video">`).join("")}</details>` : ""}
       <p class="small muted">${footer}${r.note ? " " + esc(r.note) : ""}</p>`;
   } catch {
-    out.innerHTML = `<p class="small">Could not check right now. Is the server running?</p>`;
+    out.innerHTML = `<p class="small">Could not check right now. Try again in a minute.</p>`;
   } finally { btn.disabled = false; }
 }
 
-// ---------- Social Space and What Has Worked (same flow) ----------
-function space(kind) {
-  const worked = kind === "worked";
-  const posts = state[kind].filter((p) => p.status === "published");
+// ---------- Second Thought ----------
+// Only what the young person pastes is checked. Nothing reads their messages, and the text is not kept.
+function second() {
   screen.innerHTML = `
-    <h1>${worked ? "What Has Worked" : "Social Space"}</h1>
-    <p class="muted">${worked ? "Share what helped you with online harm. Posts that show someone is in danger go to a trained adult, not the feed." : "A moderated space. Everyone uses a pseudonym."}</p>
+    <h1>Second Thought</h1>
+    <p class="muted">About to send something, or got a message that worries you? Paste it here for a second opinion before you reply.</p>
+    <p class="note small">We never read your messages. Only what you paste here is checked, and it is not kept. GRIT is still reviewing this feature with young people and experts.</p>
+    <textarea id="stText" rows="4" maxlength="2000" placeholder="Paste the message here"></textarea>
+    <button id="stGo">Give me a second thought</button>
+    <div id="stOut" aria-live="polite"></div>`;
+  document.getElementById("stGo").onclick = async (e) => {
+    const text = document.getElementById("stText").value.trim();
+    const out = document.getElementById("stOut");
+    if (!text) { out.innerHTML = `<p class="small">Paste a message first.</p>`; return; }
+    e.target.disabled = true; out.innerHTML = `<p class="small muted">Thinking…</p>`;
+    try {
+      const r = await api("POST", "/api/secondthought", { text });
+      const label = { ok: "Looks okay", careful: "Be careful", stop: "Stop and think" }[r.verdict];
+      out.innerHTML = `
+        <div class="verdict ${esc(r.verdict)}"><b>${label}</b><p>${esc(r.summary)}</p></div>
+        ${r.points.length ? `<ul>${r.points.map((p) => `<li>${esc(p)}</li>`).join("")}</ul>` : ""}
+        ${r.tryInstead ? `<p class="small"><b>You could say:</b> ${esc(r.tryInstead)}</p>` : ""}
+        ${r.careNote ? `<p class="care">${esc(r.careNote)} <button class="link" data-go="talk">Talk to someone</button></p>` : ""}
+        <p class="small muted">${r.mode === "ai" ? "Checked by AI. AI can be wrong. Trust your gut too." : "A quick check. Trust your gut too."}</p>`;
+    } catch (err) { out.innerHTML = `<p class="small">${esc(err.message)}</p>`; }
+    finally { e.target.disabled = false; }
+  };
+}
+
+// ---------- Guides (the same topic files Fact-Check uses) ----------
+let topicsCache = null;
+async function guides(id) {
+  screen.innerHTML = `<p class="muted">Loading…</p>`;
+  try { topicsCache ||= (await api("GET", "/api/topics")).topics; } catch { screen.innerHTML = `<p>Could not load the guides. Try again in a minute.</p>`; return; }
+  const t = id && topicsCache.find((x) => x.id === id);
+  if (!t) {
+    screen.innerHTML = `<h1>Guides</h1><p class="muted">What's true, the myths we see, signs to watch for, and what you can do.</p>
+      <div class="cards">${topicsCache.map((x) => `<a class="card" href="#guides/${esc(x.id)}"><b>${esc(x.title)}</b></a>`).join("")}</div>`;
+    return;
+  }
+  screen.innerHTML = `<p><a href="#guides">← All guides</a></p><h1>${esc(t.title)}</h1><div class="guide">${markdown(t.body)}</div>
+    <p class="care small">Need to talk? <button class="link" data-go="talk">Talk to someone</button></p>`;
+}
+
+// Just enough Markdown for the guides: headings, lists, bold, links.
+function markdown(md) {
+  const inline = (s) => esc(s).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/\[(.+?)\]\((https?:[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+  let html = "", list = "";
+  const close = () => { if (list) { html += `</${list}>`; list = ""; } };
+  for (const line of md.split(/\r?\n/)) {
+    let m;
+    if ((m = line.match(/^#{2,3} (.+)/))) { close(); html += `<h3>${inline(m[1])}</h3>`; }
+    else if ((m = line.match(/^\s*[-*] (.+)/))) { if (list !== "ul") { close(); html += "<ul>"; list = "ul"; } html += `<li>${inline(m[1])}</li>`; }
+    else if ((m = line.match(/^\s*\d+\. (.+)/))) { if (list !== "ol") { close(); html += "<ol>"; list = "ol"; } html += `<li>${inline(m[1])}</li>`; }
+    else if (line.trim()) { close(); html += `<p>${inline(line)}</p>`; }
+    else close();
+  }
+  close();
+  return html;
+}
+
+// ---------- Social Space and What Has Worked (same flow, shared through the server) ----------
+async function space(kind) {
+  const isWorked = kind === "worked";
+  const prompt = isWorked ? worked.prompts[Math.floor(Math.random() * worked.prompts.length)] : "Say something kind…";
+  screen.innerHTML = `
+    <h1>${isWorked ? "What Has Worked" : "Social Space"}</h1>
+    <p class="muted">${isWorked ? "Share what helped you, so it can help someone else. Posts that show someone is in danger go to a trained adult, not the feed." : "A moderated space. Everyone uses a made-up name. Every post is checked before it shows."}</p>
     <div class="compose">
       <p class="small">Posting as <b>${esc(state.pseudonym)}</b> <button class="link small" id="newName">change</button></p>
-      ${worked ? `<select id="tag">${data.workedTags.map((t) => `<option>${t}</option>`).join("")}</select>` : ""}
-      <textarea id="text" rows="3" maxlength="1000" placeholder="${worked ? "What helped? Keep out names and places." : "Say something kind…"}"></textarea>
+      ${isWorked ? `<select id="tag" aria-label="Topic">${worked.tags.map((t) => `<option>${esc(t)}</option>`).join("")}</select>` : ""}
+      <textarea id="text" rows="3" maxlength="1000" placeholder="${esc(prompt)}"></textarea>
+      <p class="small muted">${esc(isWorked ? worked.rules : "No names, schools, places, numbers or pictures. Be kind: \"It's not your fault\" helps more than \"Why did you…\".")}</p>
       <button id="post">Post</button>
       <div id="feedback" aria-live="polite"></div>
     </div>
-    ${posts.slice().reverse().map((p) => `
+    ${isWorked ? `<div class="chips" id="filters"><button class="chip on" data-filter="">All</button>${worked.tags.map((t) => `<button class="chip" data-filter="${esc(t)}">${esc(t)}</button>`).join("")}</div>
+      <input id="search" type="search" placeholder="Search tips" aria-label="Search tips">` : ""}
+    <div id="feed"><p class="muted small">Loading posts…</p></div>`;
+
+  let posts = [], filter = "", search = "";
+  const draw = () => {
+    const shown = posts.filter((p) => (!filter || p.tag === filter) && (!search || p.text.toLowerCase().includes(search)));
+    document.getElementById("feed").innerHTML = shown.length ? shown.map((p) => `
       <article class="post">
-        <p class="meta">${esc(p.author)}${p.tag ? " · " + esc(p.tag) : ""}</p>
+        <p class="meta">${esc(p.author)}${p.tag ? " · " + esc(p.tag) : ""} · ${when(p.createdAt)}</p>
         <p>${esc(p.text)}</p>
         <div class="row">
-          <button class="link small" data-like="${p.id}">${worked ? "This helped" : "Like"} (${worked ? p.helped : p.likes})</button>
-          <button class="link small" data-report="${p.id}">Report</button>
+          <button class="link small" data-like="${esc(p.id)}" ${state.liked[p.id] ? "disabled" : ""}>${isWorked ? "This helped" : "Like"} (${p.likes})</button>
+          <button class="link small" data-report="${esc(p.id)}">Report</button>
         </div>
-      </article>`).join("")}`;
+      </article>`).join("") : `<p class="muted small">No posts here yet.</p>`;
+  };
+  const load = async () => {
+    try { posts = (await api("GET", `/api/posts?space=${kind}`)).posts; draw(); }
+    catch { document.getElementById("feed").innerHTML = `<p class="small">Could not load posts. Try again in a minute.</p>`; }
+  };
+  load();
 
   document.getElementById("newName").onclick = () => {
-    state.pseudonym = PSEUDONYMS[(PSEUDONYMS.indexOf(state.pseudonym) + 1) % PSEUDONYMS.length]; save(); space(kind);
+    state.pseudonym = PSEUDONYMS[(PSEUDONYMS.indexOf(state.pseudonym) + 1) % PSEUDONYMS.length]; save();
+    screen.querySelector(".compose b").textContent = state.pseudonym;
   };
-  document.getElementById("post").onclick = () => {
+  if (isWorked) {
+    document.getElementById("filters").onclick = (e) => {
+      const b = e.target.closest("[data-filter]"); if (!b) return;
+      filter = b.dataset.filter;
+      document.querySelectorAll("#filters .chip").forEach((c) => c.classList.toggle("on", c === b));
+      draw();
+    };
+    document.getElementById("search").oninput = (e) => { search = e.target.value.trim().toLowerCase(); draw(); };
+  }
+  document.getElementById("post").onclick = async (e) => {
     const text = document.getElementById("text").value.trim();
-    if (!text) return;
-    const result = moderate(text, rules);
     const fb = document.getElementById("feedback");
-    if (result.status === "sent_back") { fb.innerHTML = `<p class="notice">${esc(result.message)}</p>`; return; }
-    const post = { id: kind[0] + Date.now(), author: state.pseudonym, text, status: result.status, likes: 0, helped: 0 };
-    if (worked) post.tag = document.getElementById("tag").value;
-    state[kind].push(post);
-    if (result.status !== "published") {
-      state.queue.push({ postId: post.id, kind, text, author: post.author, reason: result.reason, priority: result.status === "with_adult" ? "urgent" : "check", at: new Date().toISOString(), actions: [] });
-    }
-    save();
-    if (result.status === "published") return space(kind);
-    fb.innerHTML = result.status === "with_adult"
-      ? `<div class="notice care"><p>${esc(result.message)}</p><p class="small">Demo only: no real adult is notified.</p><button class="link" data-go="talk">Talk to someone now</button></div>`
-      : `<p class="notice">${esc(result.message)}</p>`;
-    document.getElementById("text").value = "";
+    if (!text) return;
+    e.target.disabled = true;
+    try {
+      const r = await api("POST", "/api/posts", { space: kind, author: state.pseudonym, text, tag: isWorked ? document.getElementById("tag").value : "" });
+      if (r.status === "sent_back") { fb.innerHTML = `<p class="notice">${esc(r.message)}</p>`; return; }
+      document.getElementById("text").value = "";
+      if (r.status === "published") { fb.innerHTML = ""; await load(); return; }
+      if (r.status === "with_adult") {
+        rememberRequest({ id: r.caseId, token: r.token, type: "danger", createdAt: new Date().toISOString() });
+        fb.innerHTML = `<div class="notice care"><p>${esc(r.message)}</p><p class="small">A trained adult will see it and can reply to you privately.</p>
+          <a href="#talk/${esc(r.caseId)}">Open your conversation</a>${helpNumbers(2)}</div>`;
+        return;
+      }
+      fb.innerHTML = `<p class="notice">${esc(r.message)}</p>`;
+    } catch (err) { fb.innerHTML = `<p class="notice">${esc(err.message)}</p>`; }
+    finally { e.target.disabled = false; }
   };
-  screen.querySelectorAll("[data-like]").forEach((b) => b.onclick = () => {
-    const p = state[kind].find((x) => x.id === b.dataset.like); worked ? p.helped++ : p.likes++; save(); space(kind);
-  });
-  screen.querySelectorAll("[data-report]").forEach((b) => b.onclick = () => {
-    const p = state[kind].find((x) => x.id === b.dataset.report);
-    p.status = "reported";
-    state.queue.push({ postId: p.id, kind, text: p.text, author: p.author, reason: "Reported by " + state.pseudonym, priority: "check", at: new Date().toISOString(), actions: [] });
-    save(); space(kind);
-  });
+  document.getElementById("feed").onclick = async (e) => {
+    const like = e.target.closest("[data-like]"), rep = e.target.closest("[data-report]");
+    if (like) {
+      like.disabled = true; state.liked[like.dataset.like] = true; save();
+      try { const r = await api("POST", `/api/posts/${like.dataset.like}/like`, {}); posts.find((p) => p.id === like.dataset.like).likes = r.likes; draw(); } catch { /* fine */ }
+    }
+    if (rep) {
+      if (!confirm("Report this post? It will be hidden until a moderator checks it.")) return;
+      try { await api("POST", `/api/posts/${rep.dataset.report}/report`, { by: state.pseudonym }); posts = posts.filter((p) => p.id !== rep.dataset.report); draw(); } catch { /* fine */ }
+    }
+  };
 }
 
-// ---------- Talk to someone (optional, the young person decides) ----------
-function talk() {
+// ---------- Talk to someone ----------
+// A trained adult at GRIT reads the message in their dashboard and replies here.
+// Only this phone has the code to see the conversation.
+function rememberRequest(r) {
+  state.myRequests = [r, ...state.myRequests.filter((x) => x.id !== r.id)].slice(0, 20);
+  save();
+}
+const STATUS_YOUNG = { new: "Waiting for a trained adult", taken: "A trained adult is with you", done: "Closed. You can write again any time." };
+const TOPICS = ["Someone is pressuring me", "Pictures of me were shared", "Bullying", "Someone I met online", "A scam", "I'm not okay", "Something else"];
+
+async function talk(id) {
+  if (id) return conversation(id);
   screen.innerHTML = `
     <h1>Talk to someone</h1>
-    <p class="muted">Only if you want to. You can stop any time. Nothing here is sent in this prototype.</p>
-    <div class="cards">
-      <button class="card" id="chatAdult"><b>Chat to a trained adult at GRIT</b><span>Demo: shows what would happen</span></button>
-      <div class="card"><b>Childline: 116</b><span>Free, 24 hours, for anyone under 18</span></div>
-      <div class="card"><b>GBV Command Centre: 0800 428 428</b><span>Free, 24 hours</span></div>
-      <button class="card" data-go="home"><b>Not now</b><span>That's okay. Help is here when you need it.</span></button>
+    <p class="muted">Only if you want to. A trained adult at GRIT reads your message and replies here. You don't need to give your real name, and you can stop any time.</p>
+    <p class="note small"><b>In danger right now?</b> Call the police on <a href="tel:10111">10111</a> or Childline on <a href="tel:116">116</a>. This chat is not an emergency service.</p>
+    <div id="mine"></div>
+    <div class="compose">
+      <p class="small"><b>What's it about?</b> (you can skip this)</p>
+      <div class="chips" id="topics">${TOPICS.map((t) => `<button class="chip" data-topic="${esc(t)}">${esc(t)}</button>`).join("")}</div>
+      <textarea id="talkText" rows="4" maxlength="1000" placeholder="Write as much or as little as you want."></textarea>
+      <p class="small muted">Please don't share your full name, school, address or pictures.</p>
+      <button id="talkSend">Send to a trained adult</button>
+      <div id="talkOut" aria-live="polite"></div>
     </div>
-    <div id="talkOut" aria-live="polite"></div>`;
-  document.getElementById("chatAdult").onclick = () => {
-    document.getElementById("talkOut").innerHTML = `<p class="notice">In the real app: a trained adult would reply here within an agreed time, and you choose what to share. (Demo: no one is contacted.)</p>`;
+    <h2 class="section">Or call, free</h2>
+    ${helpNumbers(help.numbers.length)}
+    <button class="link" data-go="home">Not now</button>`;
+  let topic = "";
+  document.getElementById("topics").onclick = (e) => {
+    const b = e.target.closest("[data-topic]"); if (!b) return;
+    topic = topic === b.dataset.topic ? "" : b.dataset.topic;
+    document.querySelectorAll("#topics .chip").forEach((c) => c.classList.toggle("on", c.dataset.topic === topic));
+  };
+  document.getElementById("talkSend").onclick = async (e) => {
+    const text = document.getElementById("talkText").value.trim();
+    if (!text) { document.getElementById("talkOut").innerHTML = `<p class="small">Write a message first. Even "hi" is fine.</p>`; return; }
+    e.target.disabled = true;
+    try {
+      const r = await api("POST", "/api/talk", { pseudonym: state.pseudonym, topic, text });
+      rememberRequest({ id: r.caseId, token: r.token, type: "talk", createdAt: r.request.createdAt });
+      location.hash = "talk/" + r.caseId;
+    } catch (err) { document.getElementById("talkOut").innerHTML = `<p class="notice">${esc(err.message)}</p>`; e.target.disabled = false; }
+  };
+  if (!state.myRequests.length) return;
+  const rows = await Promise.all(state.myRequests.map(async (m) => {
+    try { return { m, r: (await api("GET", `/api/cases/${m.id}?token=${encodeURIComponent(m.token)}`)).request }; } catch { return null; }
+  }));
+  const ok = rows.filter(Boolean);
+  if (!document.getElementById("mine")) return;
+  document.getElementById("mine").innerHTML = ok.length ? `<h2 class="section">Your conversations</h2>${ok.map(({ m, r }) => {
+    const last = r.messages[r.messages.length - 1];
+    return `<a class="card mine" href="#talk/${esc(m.id)}"><b>${esc(STATUS_YOUNG[r.status])}</b><span>${last ? esc((last.from === "adult" ? "Trained adult: " : "You: ") + last.text.slice(0, 60)) : ""} · ${when(last?.at || r.createdAt)}</span></a>`;
+  }).join("")}` : "";
+}
+
+async function conversation(id) {
+  const mine = state.myRequests.find((m) => m.id === id);
+  if (!mine) { screen.innerHTML = `<p>This conversation isn't on this phone.</p><a href="#talk">Back</a>`; return; }
+  screen.innerHTML = `
+    <p><a href="#talk">← Talk to someone</a></p>
+    <h1>Your conversation</h1>
+    <p class="small muted" id="convStatus"></p>
+    <div class="chat" id="chat"></div>
+    <div class="compose">
+      <textarea id="reply" rows="2" maxlength="1000" placeholder="Write a message"></textarea>
+      <button id="send">Send</button>
+      <div id="convOut" aria-live="polite"></div>
+    </div>
+    <p class="small muted">In danger right now? Call <a href="tel:10111">10111</a> or Childline <a href="tel:116">116</a>.</p>`;
+  let count = -1;
+  const draw = (r) => {
+    document.getElementById("convStatus").textContent = STATUS_YOUNG[r.status] + (r.status === "new" ? ". We'll reply here as soon as we can." : "");
+    if (r.messages.length === count) return;
+    count = r.messages.length;
+    const chat = document.getElementById("chat");
+    chat.innerHTML = r.messages.map((m) => `<div class="bubble ${m.from}"><p>${esc(m.text)}</p><span>${m.from === "adult" ? "Trained adult" : "You"} · ${when(m.at)}</span></div>`).join("");
+    chat.lastElementChild?.scrollIntoView({ block: "end" });
+  };
+  const load = async () => {
+    try { draw((await api("GET", `/api/cases/${id}?token=${encodeURIComponent(mine.token)}`)).request); }
+    catch { document.getElementById("convStatus").textContent = "Can't connect right now. We'll keep trying."; }
+  };
+  await load();
+  poll = setInterval(() => { if (document.getElementById("chat")) load(); else clearInterval(poll); }, 5000);
+  document.getElementById("send").onclick = async (e) => {
+    const box = document.getElementById("reply"), text = box.value.trim();
+    if (!text) return;
+    e.target.disabled = true;
+    try { draw((await api("POST", `/api/cases/${id}/messages`, { token: mine.token, text })).request); box.value = ""; document.getElementById("convOut").innerHTML = ""; }
+    catch (err) { document.getElementById("convOut").innerHTML = `<p class="notice">${esc(err.message)}</p>`; }
+    finally { e.target.disabled = false; }
   };
 }
 
-// ---------- Trained adult view (demo moderation queue) ----------
-function adult() {
-  const open = state.queue.filter((q) => !q.done).sort((a, b) => (a.priority === "urgent" ? -1 : 1) - (b.priority === "urgent" ? -1 : 1));
-  const closed = state.queue.filter((q) => q.done);
+// ---------- Trained adults' dashboard ----------
+// Who reached out, who took it, and when it was done: one shared list for the whole team.
+const TYPE_LABEL = { alert: "PANIC ALERT", danger: "POSSIBLE DANGER (post)", talk: "Talk to someone", review: "Post check" };
+const OUTCOMES = ["Supported, no further action", "Referred to Childline", "Referred to GBV Command Centre", "Referred to police", "Referred to social worker", "No reply from the young person", "Other"];
+let adultFilter = "open";
+
+async function adult() {
+  const token = sessionStorage.getItem("adultToken");
+  if (!token) return adultLogin();
+  let r;
+  try { r = await api("GET", "/api/adult/cases", null, token); }
+  catch (err) { if (err.status === 401) { sessionStorage.removeItem("adultToken"); return adultLogin(); } screen.innerHTML = `<p>${esc(err.message)}</p>`; return; }
+  const { me, cases } = r;
+  const open = cases.filter((c) => c.status !== "done");
+  const lists = { open, mine: open.filter((c) => c.takenBy === me), done: cases.filter((c) => c.status === "done") };
+  const newUrgent = open.filter((c) => c.status === "new" && ["alert", "danger"].includes(c.type)).length;
+  document.title = newUrgent ? `(${newUrgent}) Urgent` : "Trained adults";
+  const opened = new Set([...screen.querySelectorAll("details.case[open]")].map((d) => d.dataset.id));
+  const drafts = Object.fromEntries([...screen.querySelectorAll("textarea[data-reply]")].map((t) => [t.dataset.reply, t.value]));
   screen.innerHTML = `
-    <h1>Trained adult view</h1>
-    <p class="demo-banner">Demo. In real life this is only for trained, vetted adults.</p>
-    ${open.length ? "" : `<p class="muted">Nothing waiting. Try posting "he will leak my nudes" or "you're so stupid" in the Space.</p>`}
-    ${open.map((q, i) => `
-      <article class="post ${q.priority}">
-        <p class="meta">${q.priority === "urgent" ? "URGENT · " : ""}${esc(q.reason)} · ${q.kind === "worked" ? "What Has Worked" : "Social Space"}</p>
-        <p>${esc(q.text)}</p>
-        <p class="small muted">by ${esc(q.author)}</p>
-        <div class="row">
-          ${q.priority === "urgent"
-            ? `<button data-act="Reached out with support" data-i="${state.queue.indexOf(q)}">Reach out</button><button data-act="Referred (Childline / GBV Command Centre)" data-i="${state.queue.indexOf(q)}">Refer</button>`
-            : `<button data-act="Safe to publish" data-i="${state.queue.indexOf(q)}">Publish</button><button data-act="Removed" data-i="${state.queue.indexOf(q)}">Remove</button>`}
-        </div>
-      </article>`).join("")}
-    ${closed.length ? `<h3>Done</h3><ul class="small">${closed.map((q) => `<li>${esc(q.text.slice(0, 50))}… → ${esc(q.actions.join(", "))}</li>`).join("")}</ul>` : ""}
-    <p><a href="#home">Back to the app</a></p>`;
-  screen.querySelectorAll("[data-act]").forEach((b) => b.onclick = () => {
-    const q = state.queue[Number(b.dataset.i)];
-    q.actions.push(b.dataset.act);
-    const post = state[q.kind].find((p) => p.id === q.postId);
-    if (b.dataset.act === "Safe to publish") { post.status = "published"; q.done = true; }
-    if (b.dataset.act === "Removed") { post.status = "removed"; q.done = true; }
-    // Urgent posts stay hidden; reaching out or referring closes the item but never publishes it.
-    if (b.dataset.act.startsWith("Reached") || b.dataset.act.startsWith("Referred")) q.done = true;
-    save(); adult();
+    <div class="row"><h1>Trained adults</h1><span class="small muted">Logged in as <b>${esc(me)}</b> · <button class="link small" id="logout">Log out</button></span></div>
+    <p class="small muted">Young people only see "a trained adult". Never share your own phone number or social media.</p>
+    <div class="chips">
+      <button class="chip ${adultFilter === "open" ? "on" : ""}" data-f="open">Open (${open.length})</button>
+      <button class="chip ${adultFilter === "mine" ? "on" : ""}" data-f="mine">Mine (${lists.mine.length})</button>
+      <button class="chip ${adultFilter === "done" ? "on" : ""}" data-f="done">Done (${lists.done.length})</button>
+    </div>
+    ${lists[adultFilter].length ? lists[adultFilter].map((c) => caseCard(c, me, opened.has(c.id), drafts[c.id])).join("") : `<p class="muted">Nothing here.</p>`}
+    <p class="small muted">Refreshes every 15 seconds.</p>`;
+  screen.querySelectorAll("[data-f]").forEach((b) => b.onclick = () => { adultFilter = b.dataset.f; adult(); });
+  document.getElementById("logout").onclick = () => { sessionStorage.removeItem("adultToken"); document.title = "Safe Space"; adultLogin(); };
+  screen.querySelectorAll("[data-act]").forEach((b) => b.onclick = async () => {
+    const id = b.dataset.id, act = b.dataset.act, body = {};
+    if (act === "message") { body.text = screen.querySelector(`textarea[data-reply="${id}"]`).value.trim(); if (!body.text) return; }
+    if (act === "done") body.outcome = screen.querySelector(`select[data-outcome="${id}"]`).value;
+    if (act === "take" && b.dataset.other && !confirm(`${b.dataset.other} has this request. Take it over?`)) return;
+    if (act === "remove" && !confirm("Remove this post?")) return;
+    b.disabled = true;
+    try { await api("POST", `/api/adult/cases/${id}/${act}`, body, token); if (act === "message") screen.querySelector(`textarea[data-reply="${id}"]`).value = ""; }
+    catch (err) { alert(err.message); }
+    adult();
   });
+  clearInterval(poll);
+  poll = setInterval(() => {
+    const typing = document.activeElement?.matches?.("textarea, select");
+    if (location.hash.startsWith("#adult") && !typing) adult();
+  }, 15000);
+}
+
+function caseCard(c, me, isOpen, draft = "") {
+  const urgent = ["alert", "danger"].includes(c.type);
+  const status = c.status === "new" ? `<b class="bad">New: nobody has taken it yet</b>`
+    : c.status === "taken" ? `Taken by <b>${esc(c.takenBy)}</b> · ${clock(c.takenAt)}`
+    : `Done by <b>${esc(c.doneBy)}</b> · ${clock(c.doneAt)} · ${esc(c.outcome)}`;
+  const chat = c.type !== "review";
+  return `<details class="case post ${urgent && c.status !== "done" ? "urgent" : ""}" data-id="${esc(c.id)}" ${isOpen ? "open" : ""}>
+    <summary>
+      <span class="meta">${TYPE_LABEL[c.type]} · ${esc(c.pseudonym)} · reached out ${clock(c.createdAt)}</span><br>
+      <span class="small">${status}</span>
+      ${c.topic ? `<br><span class="small muted">About: ${esc(c.topic)}</span>` : ""}
+    </summary>
+    ${c.reason ? `<p class="small muted">${esc(c.reason)}${c.space ? " · in " + (c.space === "worked" ? "What Has Worked" : "Social Space") : ""}</p>` : ""}
+    ${c.post && !chat ? `<blockquote>${esc(c.post.text)}</blockquote>` : ""}
+    ${chat ? `<div class="chat">${c.messages.map((m) => `<div class="bubble ${m.from === "adult" ? "adult" : "young"}"><p>${esc(m.text)}</p><span>${m.from === "adult" ? esc(m.name) : esc(c.pseudonym)} · ${clock(m.at)}</span></div>`).join("") || `<p class="small muted">No messages yet.</p>`}</div>
+      <textarea data-reply="${esc(c.id)}" rows="2" placeholder="Reply to ${esc(c.pseudonym)}">${esc(draft)}</textarea>
+      <div class="row"><button data-act="message" data-id="${esc(c.id)}">Send reply</button></div>` : ""}
+    <div class="row">
+      ${c.status !== "done" && c.takenBy !== me ? `<button data-act="take" data-id="${esc(c.id)}" ${c.takenBy ? `data-other="${esc(c.takenBy)}"` : ""}>${c.takenBy ? "Take over" : "Take this"}</button>` : ""}
+      ${c.status === "taken" && c.takenBy === me ? `<button class="link small" data-act="release" data-id="${esc(c.id)}">Give back to the team</button>` : ""}
+      ${c.type === "review" && c.status !== "done" ? `<button data-act="publish" data-id="${esc(c.id)}">Publish</button><button data-act="remove" data-id="${esc(c.id)}">Remove</button>` : ""}
+    </div>
+    ${chat && c.status !== "done" ? `<div class="row"><select data-outcome="${esc(c.id)}" aria-label="Outcome">${OUTCOMES.map((o) => `<option>${o}</option>`).join("")}</select>
+      <button data-act="done" data-id="${esc(c.id)}">Mark done</button></div>` : ""}
+    <details class="small"><summary>History</summary><ul>${c.log.map((l) => `<li>${clock(l.at)} · ${esc(l.by)}: ${esc(l.what)}</li>`).join("")}</ul></details>
+  </details>`;
+}
+
+function adultLogin() {
+  clearInterval(poll);
+  screen.innerHTML = `
+    <h1>Trained adults</h1>
+    <p class="muted">For the GRIT team only.</p>
+    <form id="login" class="compose">
+      <label class="small">Name <input id="aName" autocomplete="username" required></label>
+      <label class="small">Password <input id="aPass" type="password" autocomplete="current-password" required></label>
+      <button>Log in</button>
+      <p class="small" id="loginOut" aria-live="polite"></p>
+    </form>
+    <p><a href="#home">Back to the app</a></p>`;
+  document.getElementById("login").onsubmit = async (e) => {
+    e.preventDefault();
+    try {
+      const r = await api("POST", "/api/adult/login", { name: document.getElementById("aName").value, password: document.getElementById("aPass").value });
+      sessionStorage.setItem("adultToken", r.token); adult();
+    } catch (err) { document.getElementById("loginOut").textContent = err.message; }
+  };
 }
 
 // ---------- Discreet panic button and quick exit ----------
@@ -453,10 +739,18 @@ function closeSheet() { document.getElementById("panicSheet").hidden = true; }
 function setUpPanic() {
   const sheet = document.getElementById("panicSheet");
   const cover = document.getElementById("cover");
-  document.getElementById("panicBtn").onclick = () => { sheet.hidden = false; };
+  document.getElementById("sheetNumbers").innerHTML = helpNumbers(3);
+  document.getElementById("panicBtn").onclick = () => { sheet.hidden = false; document.getElementById("alertOut").textContent = ""; };
   document.getElementById("closeSheet").onclick = closeSheet;
-  document.getElementById("sendAlert").onclick = (e) => {
-    e.target.textContent = "Demo: in the real app your trusted contacts would get your alert";
+  document.getElementById("sendAlert").onclick = async (e) => {
+    e.target.disabled = true;
+    const out = document.getElementById("alertOut");
+    try {
+      const r = await api("POST", "/api/alert", { pseudonym: state.pseudonym });
+      rememberRequest({ id: r.caseId, token: r.token, type: "alert", createdAt: r.request.createdAt });
+      closeSheet(); location.hash = "talk/" + r.caseId;
+    } catch (err) { out.textContent = err.message + " Please call Childline on 116."; }
+    finally { e.target.disabled = false; }
   };
   const exit = () => { closeSheet(); cover.hidden = false; document.title = "Weather"; };
   document.getElementById("quickExit").onclick = exit;
@@ -470,7 +764,7 @@ function setUpPanic() {
   let taps = 0, timer;
   document.getElementById("coverTemp").onclick = () => {
     taps++; clearTimeout(timer); timer = setTimeout(() => taps = 0, 800);
-    if (taps >= 3) { cover.hidden = true; document.title = "Safe Space (prototype)"; taps = 0; }
+    if (taps >= 3) { cover.hidden = true; document.title = "Safe Space"; taps = 0; }
   };
 }
 

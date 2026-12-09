@@ -136,9 +136,9 @@
     { "id": "s3", "author": "QuietStorm", "text": "What do you say when someone keeps asking for pics and won't take no? Asking for a friend lol", "status": "published", "likes": 2 }
   ],
   "workedPosts": [
-    { "id": "w1", "author": "PaperPlane", "tag": "Fake account of me", "text": "Someone made a fake account with my photos. I reported it as 'pretending to be me' and asked 5 friends to report too. It was down in 3 days.", "status": "published", "helped": 12 },
-    { "id": "w2", "author": "MangoMoon", "tag": "Pressure for pics", "text": "I made a saved reply: 'No. Don't ask again.' Then I block. Having it ready means I don't have to think when I'm panicking.", "status": "published", "helped": 18 },
-    { "id": "w3", "author": "Kwezi_Light", "tag": "Hate comments", "text": "Turned comments to 'people I follow' only. Lost nothing, gained peace.", "status": "published", "helped": 7 }
+    { "id": "w1", "author": "PaperPlane", "tag": "Pictures shared", "text": "Someone made a fake account with my photos. I reported it as 'pretending to be me' and asked 5 friends to report too. It was down in 3 days.", "status": "published", "helped": 12 },
+    { "id": "w2", "author": "MangoMoon", "tag": "Sextortion", "text": "I made a saved reply: 'No. Don't ask again.' Then I block. Having it ready means I don't have to think when I'm panicking.", "status": "published", "helped": 18 },
+    { "id": "w3", "author": "Kwezi_Light", "tag": "Bullying", "text": "Turned comments to 'people I follow' only. Lost nothing, gained peace.", "status": "published", "helped": 7 }
   ],
   "workedTags": ["Fake account of me", "Pressure for pics", "Hate comments", "Someone tracking me", "Images shared without consent", "Scams", "Other"]
 }

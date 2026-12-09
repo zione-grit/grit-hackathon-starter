@@ -1,9 +1,11 @@
-// GRIT hackathon starter: a tiny server for the prototype.
+// GRIT youth safety app: the server.
 // - Serves the app in ./public
 // - POST /api/factcheck asks the AI to explain a post in plain words:
-//   typed text, a screenshot, a voice note or a video.
-//   The AI part (prompt, fact sheet, dictionary, OpenAI call) is in factcheck.js.
-//   With no API key (or no internet) it returns the demo answers from sample-data.json.
+//   typed text, a screenshot, a voice note or a video (factcheck.js).
+//   With no API key, the sample posts still have answers written in advance.
+// - POST /api/secondthought: a second opinion on a message the young person pastes (secondthought.js).
+// - Posts, Talk to someone, the panic alert and the trained adults' dashboard (community.js),
+//   kept in a database if DATABASE_URL is set (store.js).
 // Run:  npm install   then   npm start   then open http://localhost:3000
 
 import http from "node:http";
@@ -11,6 +13,8 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { MODEL, MAX_POST_CHARS, MAX_BODY_BYTES, client, aiAnswer, demoAnswer, findDemo, fixedReply, readMedia } from "./factcheck.js";
+import { initCommunity, handle, adultsReady, storeKind } from "./community.js";
+import { secondThought } from "./secondthought.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(here, "public");
@@ -63,7 +67,25 @@ const TYPES = {
 
 const server = http.createServer(async (req, res) => {
   try {
-    if (req.method === "POST" && req.url === "/api/factcheck") {
+    const url = new URL(req.url, "http://x");
+    if (url.pathname.startsWith("/api/") && url.pathname !== "/api/factcheck") {
+      if (req.method === "GET" && url.pathname === "/api/status") {
+        return send(res, 200, { ai: !!client, adults: adultsReady(), storage: storeKind() });
+      }
+      if (req.method === "GET" && url.pathname === "/api/topics") return send(res, 200, { topics: await readTopics() });
+      if (req.method === "POST" && url.pathname === "/api/secondthought") {
+        const body = await readBody(req, 20_000);
+        const text = String(body.text || "").trim().slice(0, MAX_POST_CHARS);
+        if (!text) return send(res, 400, { error: "Paste a message first." });
+        const limited = client ? allowCheck(req) : "";
+        if (limited) return send(res, 429, { error: limited });
+        return send(res, 200, await secondThought(text));
+      }
+      const answered = await handle(req, res, url, (r) => readBody(r, 20_000), send);
+      if (answered === false) return send(res, 404, { error: "Not found" });
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/api/factcheck") {
       // Text, and maybe a screenshot, voice note or video (see readMedia in factcheck.js).
       // Anything the AI can't check gets a fixed reply, written in advance in factcheck.js.
       let body, media;
@@ -99,11 +121,11 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method !== "GET") return send(res, 405, { error: "Method not allowed" });
-    const urlPath = decodeURIComponent(new URL(req.url, "http://x").pathname);
+    const urlPath = decodeURIComponent(url.pathname);
     const file = path.normalize(path.join(PUBLIC, urlPath === "/" ? "index.html" : urlPath));
-    if (!file.startsWith(PUBLIC)) return send(res, 403, { error: "Forbidden" });
+    if (!file.startsWith(PUBLIC + path.sep)) return send(res, 403, { error: "Forbidden" });
     const content = await fs.readFile(file);
-    res.writeHead(200, { "Content-Type": TYPES[path.extname(file)] || "application/octet-stream" });
+    res.writeHead(200, { "Content-Type": TYPES[path.extname(file)] || "application/octet-stream", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer" });
     res.end(content);
   } catch (err) {
     if (err.code === "ENOENT") return send(res, 404, { error: "Not found" });
@@ -112,12 +134,26 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
+// The guides: the topic files in ai/factsheet, shown in the app as well as used by Fact-Check.
+async function readTopics() {
+  const dir = path.join(here, "ai", "factsheet");
+  const names = (await fs.readdir(dir)).filter((n) => n.endsWith(".md") && !n.startsWith("_")).sort();
+  return Promise.all(names.map(async (n) => {
+    const text = await fs.readFile(path.join(dir, n), "utf8");
+    const title = (text.match(/^# (.+)$/m) || [, n])[1].trim();
+    const body = text.replace(/^# .+$/m, "").replace(/^(Checked|Written by):.*$/gim, "").trim();
+    return { id: n.replace(/\.md$/, ""), title, body };
+  }));
+}
+
 function send(res, status, obj) {
   res.writeHead(status, { "Content-Type": "application/json" });
   res.end(JSON.stringify(obj));
 }
 
+await initCommunity();
 server.listen(PORT, () => {
   console.log(`GRIT starter running at http://localhost:${PORT}`);
-  console.log(client ? `Fact-Check: AI on (${MODEL})` : "Fact-Check: demo mode (no API key or SDK)");
+  console.log(client ? `Fact-Check: AI on (${MODEL})` : "Fact-Check: no AI key, so only the sample posts have answers");
+  console.log(`Shared data: ${storeKind() === "database" ? "database" : "file (data/store.json)"}. Trained adults: ${adultsReady() ? "set" : "not set (add ADULTS)"}`);
 });

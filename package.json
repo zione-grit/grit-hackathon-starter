@@ -1,17 +1,18 @@
 {
-  "name": "grit-hackathon-starter",
+  "name": "grit-safe-space",
   "version": "0.1.0",
   "private": true,
-  "description": "Starter prototype for GRIT's Youth-Led Hackathon, Johannesburg, December 2026. Fake data only.",
+  "description": "GRIT youth-controlled safety app (Safe Space): Control Centre, Fact-Check, Second Thought, Social Space, What Has Worked, Guides, Talk to someone, panic button.",
   "type": "module",
   "scripts": {
     "start": "node server.js",
     "test-ai": "node scripts/test-ai.mjs"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=20.12"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.15.0"
+    "@anthropic-ai/sdk": "^1.15.0",
+    "pg": "^8.23.1"
   }
 }

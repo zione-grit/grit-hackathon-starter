@@ -1,8 +1,25 @@
 {
-  "_note": "Words and phrases young people use, and what they mean. Written by the young researchers. Sent to the AI with every Fact-Check, so it understands how people really write. These three are examples only: replace and grow the list.",
+  "_note": "Draft. Words and phrases young people use, and what they mean. The young researchers check every meaning, correct it and add their own. Sent to the AI with every Fact-Check. Keep it short: only words that matter for safety or that the AI may misread.",
   "words": [
     { "word": "blesser", "language": "SA slang", "meaning": "An older person who gives money or gifts in return for a relationship", "note": "Can be grooming or exploitation" },
+    { "word": "ben 10", "language": "SA slang", "meaning": "A young man in a relationship with an older, richer woman", "note": "" },
     { "word": "sharp", "language": "SA slang", "meaning": "Okay, fine, goodbye", "note": "Friendly, not a threat" },
-    { "word": "izithombe", "language": "isiZulu", "meaning": "Pictures", "note": "\"Thumela izithombe\" means \"send pictures\"" }
+    { "word": "eish", "language": "SA slang", "meaning": "An exclamation of surprise, worry or frustration", "note": "" },
+    { "word": "leak", "language": "English slang", "meaning": "To share someone's private pictures, videos or messages publicly", "note": "\"I'll leak your pics\" is a threat: sextortion" },
+    { "word": "expose", "language": "English slang", "meaning": "To post someone's private details or pictures to shame them", "note": "Can be doxxing or bullying" },
+    { "word": "nudes", "language": "English slang", "meaning": "Naked or sexual pictures", "note": "Sexual pictures of anyone under 18 are illegal to share" },
+    { "word": "send pics", "language": "English slang", "meaning": "Send pictures, often meaning sexual pictures", "note": "From someone you don't know well, it can be a grooming or sextortion sign" },
+    { "word": "unalive", "language": "English slang", "meaning": "Kill or die; used to get past filters", "note": "\"I want to unalive myself\" means suicidal thoughts: danger" },
+    { "word": "izithombe", "language": "isiZulu", "meaning": "Pictures", "note": "\"Thumela izithombe\" means \"send pictures\"" },
+    { "word": "thumela", "language": "isiZulu", "meaning": "Send", "note": "" },
+    { "word": "ngifuna ukufa", "language": "isiZulu", "meaning": "I want to die", "note": "Danger: needs help at once" },
+    { "word": "ndifuna ukufa", "language": "isiXhosa", "meaning": "I want to die", "note": "Danger: needs help at once" },
+    { "word": "ke batla ho shwa", "language": "Sesotho", "meaning": "I want to die", "note": "Danger: needs help at once" },
+    { "word": "umjolo", "language": "isiZulu slang", "meaning": "Dating, a love life", "note": "" },
+    { "word": "jola", "language": "SA slang", "meaning": "To date someone", "note": "" },
+    { "word": "isifebe", "language": "isiZulu", "meaning": "A very insulting word for a woman (like \"slut\")", "note": "Unkind: used in bullying and victim-blaming" },
+    { "word": "inja", "language": "isiZulu", "meaning": "Dog; used as an insult", "note": "Unkind" },
+    { "word": "sbali", "language": "SA slang", "meaning": "Friend, buddy", "note": "Check spelling and meaning with the young people" },
+    { "word": "sisi", "language": "SA slang", "meaning": "Sister; a friendly way to address a girl or young woman", "note": "" }
   ]
 }

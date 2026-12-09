@@ -28,14 +28,12 @@ export const MAX_BODY_BYTES = 32 * 1024 * 1024;  // whole request, with the file
 
 // Only these sources may be shown to young people. The AI must pick from this list,
 // and the server removes anything else, so no made-up links reach the screen.
-export const TRUSTED_SOURCES = [
-  { name: "Africa Check", url: "https://africacheck.org" },
-  { name: "World Health Organization", url: "https://www.who.int" },
-  { name: "National Department of Health", url: "https://www.health.gov.za" },
-  { name: "Childline South Africa", url: "https://www.childlinesa.org.za" },
-  { name: "Film and Publication Board", url: "https://www.fpb.org.za" },
-  { name: "StopNCII", url: "https://stopncii.org" },
-];
+// The list is in ai/trusted-sources.json, so the Content team can change it.
+import { readFileSync } from "node:fs";
+export const TRUSTED_SOURCES = (() => {
+  try { return JSON.parse(readFileSync(path.join(here, "ai", "trusted-sources.json"), "utf8")).sources.map(({ name, url }) => ({ name, url })); }
+  catch { return [{ name: "Africa Check", url: "https://africacheck.org" }, { name: "Childline South Africa", url: "https://www.childlinesa.org.za" }]; }
+})();
 
 const SYSTEM_PROMPT = `You help young people in South Africa (aged 13 to 19) understand social media posts.
 You are part of a prototype built at a youth-led hackathon by GRIT (Gender Rights in Tech).
@@ -143,13 +141,13 @@ export async function demoAnswer(text) {
   const match = await findDemo(text);
   if (match) return match;
   return {
-    summary: "Demo mode: the AI is not switched on, so this post was not checked.",
+    summary: "We can't check new posts right now. Try one of the sample posts, or check it on Africa Check.",
     accurate: [],
     misleading: [],
-    uncertain: ["Ask the tech lead to add the event AI key to try your own post."],
+    uncertain: [],
     sources: [{ name: "Africa Check", url: "https://africacheck.org" }],
     careNote: "",
-    mode: "demo",
+    mode: "fixed",
   };
 }
 

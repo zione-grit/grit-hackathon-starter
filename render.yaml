@@ -1,17 +1,25 @@
 services:
   - type: web
-    name: grit-hackathon-starter
+    name: grit-safe-space
     runtime: node
     plan: free
     buildCommand: npm install
     startCommand: npm start
+    healthCheckPath: /api/status
     envVars:
+      # The AI key for Fact-Check and Second Thought. Typed into Render, never into the code.
       - key: OPENAI_API_KEY
         sync: false
-      - key: TRANSCRIBE_MODEL
-        value: gpt-4o-mini-transcribe
       - key: FACTCHECK_MODEL
         value: gpt-5-mini
-      # Claude, for later:
-      # - key: ANTHROPIC_API_KEY
-      #   sync: false
+      - key: TRANSCRIBE_MODEL
+        value: gpt-4o-mini-transcribe
+      # The free database link (from Neon), so posts and conversations are kept.
+      - key: DATABASE_URL
+        sync: false
+      # Trained adults: Name:password, separated by commas.
+      - key: ADULTS
+        sync: false
+      # Keeps the trained adults logged in. Render makes a random one.
+      - key: SESSION_SECRET
+        generateValue: true

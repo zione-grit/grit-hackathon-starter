@@ -1,0 +1,282 @@
+// The shared parts of the app: Social Space and What Has Worked posts, Talk to someone,
+// the panic alert, and the trained adults' dashboard.
+// Young people never log in: each request gets a secret code that only their phone keeps.
+// Trained adults log in with a name and password set in the hosting settings (ADULTS).
+
+import crypto from "node:crypto";
+import fs from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import * as store from "./store.js";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const DATA = path.join(here, "public", "data");
+const MAX_TEXT = 1000;
+
+// ---------- Trained adults ----------
+// ADULTS="Zione:password1,Leo:password2,Ronel:password3"
+function adults() {
+  const list = new Map();
+  for (const pair of String(process.env.ADULTS || "").split(",")) {
+    const i = pair.indexOf(":");
+    if (i > 0) list.set(pair.slice(0, i).trim().toLowerCase(), { name: pair.slice(0, i).trim(), password: pair.slice(i + 1).trim() });
+  }
+  return list;
+}
+export const adultsReady = () => adults().size > 0;
+
+const SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString("hex");
+const sign = (text) => crypto.createHmac("sha256", SECRET).update(text).digest("base64url");
+const sameText = (a, b) => {
+  const x = Buffer.from(String(a)), y = Buffer.from(String(b));
+  return x.length === y.length && crypto.timingSafeEqual(x, y);
+};
+const hash = (s) => crypto.createHash("sha256").update(String(s)).digest("hex");
+
+function makeSession(name) {
+  const body = Buffer.from(JSON.stringify({ name, until: Date.now() + 12 * 3600_000 })).toString("base64url");
+  return body + "." + sign(body);
+}
+function readSession(req) {
+  const token = String(req.headers.authorization || "").replace(/^Bearer /, "");
+  const [body, mac] = token.split(".");
+  if (!body || !mac || !sameText(mac, sign(body))) return null;
+  try {
+    const s = JSON.parse(Buffer.from(body, "base64url").toString());
+    return s.until > Date.now() && adults().has(s.name.toLowerCase()) ? s.name : null;
+  } catch { return null; }
+}
+
+// ---------- Limits, so nobody can flood the app ----------
+const counters = new Map();
+function allowed(req, what, perHour) {
+  const fwd = String(req.headers["x-forwarded-for"] || "").split(",")[0].trim();
+  const key = what + "|" + (fwd || req.socket.remoteAddress || "?");
+  const now = Date.now();
+  const recent = (counters.get(key) || []).filter((t) => now - t < 3_600_000);
+  if (recent.length >= perHour) return false;
+  recent.push(now);
+  counters.set(key, recent);
+  if (counters.size > 20000) counters.clear();
+  return true;
+}
+
+// ---------- Moderation (runs here, on the server, so nobody can skip it) ----------
+// Order: danger first, so a post that shows harm always gets help.
+async function rules() { return JSON.parse(await fs.readFile(path.join(DATA, "moderation-rules.json"), "utf8")); }
+const escRe = (w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+export async function moderate(text) {
+  const r = await rules();
+  const lower = " " + text.toLowerCase().replace(/\s+/g, " ") + " ";
+  const dangerHit = r.danger.phrases.find((p) => lower.includes(p.toLowerCase()));
+  if (dangerHit) return { status: "with_adult", reason: `Possible danger: "${dangerHit}"`, message: r.messages.danger };
+  const infoHit = r.personalInfo.patterns.find((p) => new RegExp(p, "i").test(text));
+  if (infoHit) return { status: "sent_back", reason: "Personal details", message: r.messages.personalInfo };
+  const unkindHit = r.unkind.phrases.find((w) => new RegExp("\\b" + escRe(w) + "\\b", "i").test(text));
+  if (unkindHit) return { status: "held", reason: `May be unkind: "${unkindHit}"`, message: r.messages.unkind };
+  return { status: "published", reason: "", message: r.messages.published };
+}
+
+// ---------- Helpers ----------
+const newId = (p) => p + Date.now().toString(36) + crypto.randomBytes(3).toString("hex");
+const now = () => new Date().toISOString();
+const cleanText = (s, max = MAX_TEXT) => String(s || "").replace(/\s+\n/g, "\n").trim().slice(0, max);
+const cleanName = (s) => String(s || "").replace(/[^\p{L}\p{N} _-]/gu, "").trim().slice(0, 24) || "Someone";
+const SPACES = ["social", "worked"];
+const URGENT = ["alert", "danger"];
+
+// What a young person may see of their own request. Adult names stay private.
+function forYoung(c) {
+  return {
+    id: c.id, type: c.type, status: c.status, createdAt: c.createdAt,
+    messages: c.messages.map((m) => ({ from: m.from, text: m.text, at: m.at })),
+  };
+}
+// What a trained adult sees. Never the secret code.
+function forAdult(c, posts) {
+  const { tokenHash, ...rest } = c;
+  const post = c.postId ? posts.get(c.postId) : null;
+  return { ...rest, post: post ? { text: post.text, author: post.author, space: post.space, tag: post.tag, status: post.status } : null };
+}
+
+async function newCase({ type, pseudonym, topic = "", text = "", postId = "", space = "", reason = "" }) {
+  const token = crypto.randomBytes(24).toString("base64url");
+  const c = {
+    id: newId("c"), type, status: "new", createdAt: now(), pseudonym: cleanName(pseudonym),
+    topic, postId, space, reason, tokenHash: hash(token),
+    messages: text ? [{ from: "young", text, at: now() }] : [],
+    takenBy: "", takenAt: "", doneBy: "", doneAt: "", outcome: "",
+    log: [{ at: now(), by: "app", what: "Request received" }],
+  };
+  await store.put("cases", c);
+  return { c, token };
+}
+
+async function seedPosts() {
+  if ((await store.all("posts")).length) return;
+  const sample = JSON.parse(await fs.readFile(path.join(DATA, "sample-data.json"), "utf8"));
+  const start = Date.now() - 86_400_000;
+  let i = 0;
+  for (const [space, list] of [["social", sample.socialPosts], ["worked", sample.workedPosts]]) {
+    for (const p of list) {
+      await store.put("posts", {
+        id: p.id, space, author: p.author, text: p.text, tag: p.tag || "", status: "published",
+        likes: p.likes || p.helped || 0, createdAt: new Date(start + i++ * 600_000).toISOString(),
+      });
+    }
+  }
+}
+
+export async function initCommunity(opts) {
+  await store.initStore(opts);
+  await seedPosts();
+}
+export const storeKind = () => store.storeKind;
+
+// ---------- The routes ----------
+// Returns true if it answered the request.
+export async function handle(req, res, url, readBody, send) {
+  const p = url.pathname;
+  const m = (re) => p.match(re);
+  let k;
+
+  // Posts
+  if (req.method === "GET" && p === "/api/posts") {
+    const space = url.searchParams.get("space");
+    const posts = (await store.all("posts"))
+      .filter((x) => x.space === space && x.status === "published")
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 200)
+      .map(({ id, author, text, tag, likes, createdAt }) => ({ id, author, text, tag, likes, createdAt }));
+    return send(res, 200, { posts });
+  }
+  if (req.method === "POST" && p === "/api/posts") {
+    const b = await readBody(req);
+    const space = SPACES.includes(b.space) ? b.space : null;
+    const text = cleanText(b.text);
+    if (!space || !text) return send(res, 400, { error: "Write something first." });
+    if (!allowed(req, "post", 20)) return send(res, 429, { error: "You've posted a lot this hour. Try again a bit later." });
+    const result = await moderate(text);
+    if (result.status === "sent_back") return send(res, 200, { status: "sent_back", message: result.message });
+    const post = {
+      id: newId("p"), space, author: cleanName(b.author), text, tag: cleanText(b.tag, 40),
+      status: result.status === "published" ? "published" : result.status === "held" ? "held" : "hidden",
+      likes: 0, createdAt: now(),
+    };
+    await store.put("posts", post);
+    if (result.status === "published") return send(res, 200, { status: "published", message: result.message, post });
+    if (result.status === "held") {
+      await newCase({ type: "review", pseudonym: post.author, postId: post.id, space, reason: result.reason });
+      return send(res, 200, { status: "held", message: result.message });
+    }
+    // Possible danger: not shown, a trained adult is told, and the young person can talk to them.
+    const { c, token } = await newCase({ type: "danger", pseudonym: post.author, postId: post.id, space, reason: result.reason, text });
+    return send(res, 200, { status: "with_adult", message: result.message, caseId: c.id, token });
+  }
+  if (req.method === "POST" && (k = m(/^\/api\/posts\/([\w-]+)\/(like|report)$/))) {
+    const [, id, action] = k;
+    if (!allowed(req, action, action === "like" ? 200 : 20)) return send(res, 429, { error: "Try again a bit later." });
+    const b = await readBody(req);
+    const post = await store.update("posts", id, (x) => {
+      if (x.status !== "published") return x;
+      if (action === "like") x.likes = (x.likes || 0) + 1;
+      else x.status = "reported";
+      return x;
+    });
+    if (!post) return send(res, 404, { error: "Not found" });
+    if (action === "report" && post.status === "reported") {
+      await newCase({ type: "review", pseudonym: post.author, postId: post.id, space: post.space, reason: `Reported by ${cleanName(b.by)}` });
+    }
+    return send(res, 200, { ok: true, likes: post.likes });
+  }
+
+  // Talk to someone, and the panic alert
+  if (req.method === "POST" && (p === "/api/talk" || p === "/api/alert")) {
+    const b = await readBody(req);
+    const alert = p === "/api/alert";
+    const text = alert ? cleanText(b.text) || "I pressed the help button." : cleanText(b.text);
+    if (!text) return send(res, 400, { error: "Write a message first." });
+    if (!allowed(req, "talk", 10)) return send(res, 429, { error: "You've sent a lot of requests. A trained adult will get back to you." });
+    const { c, token } = await newCase({ type: alert ? "alert" : "talk", pseudonym: b.pseudonym, topic: cleanText(b.topic, 60), text });
+    return send(res, 200, { caseId: c.id, token, request: forYoung(c) });
+  }
+  if ((k = m(/^\/api\/cases\/([\w-]+)(\/messages)?$/))) {
+    const [, id, isMsg] = k;
+    const body = req.method === "POST" ? await readBody(req) : null;
+    const token = req.method === "GET" ? url.searchParams.get("token") : body?.token;
+    const c = await store.get("cases", id);
+    if (!c || !token || !sameText(c.tokenHash, hash(token))) return send(res, 404, { error: "Not found" });
+    if (req.method === "GET" && !isMsg) return send(res, 200, { request: forYoung(c) });
+    if (req.method === "POST" && isMsg) {
+      const text = cleanText(body?.text);
+      if (!text) return send(res, 400, { error: "Write a message first." });
+      if (!allowed(req, "msg", 120)) return send(res, 429, { error: "Slow down a little, then try again." });
+      const next = await store.update("cases", id, (x) => {
+        x.messages.push({ from: "young", text, at: now() });
+        if (x.status === "done") { x.status = x.takenBy ? "taken" : "new"; x.log.push({ at: now(), by: "app", what: "Reopened: new message" }); }
+        return x;
+      });
+      return send(res, 200, { request: forYoung(next) });
+    }
+    return send(res, 405, { error: "Method not allowed" });
+  }
+
+  // Trained adults
+  if (p === "/api/adult/login" && req.method === "POST") {
+    if (!allowed(req, "login", 10)) return send(res, 429, { error: "Too many tries. Wait a while." });
+    const b = await readBody(req);
+    const a = adults().get(String(b.name || "").trim().toLowerCase());
+    if (!a || !sameText(a.password, b.password || "")) return send(res, 401, { error: "Name or password is wrong." });
+    return send(res, 200, { token: makeSession(a.name), name: a.name });
+  }
+  if (p.startsWith("/api/adult/")) {
+    const me = readSession(req);
+    if (!me) return send(res, 401, { error: "Please log in." });
+    if (req.method === "GET" && p === "/api/adult/cases") {
+      const posts = new Map((await store.all("posts")).map((x) => [x.id, x]));
+      const rank = (c) => (c.status === "done" ? 2 : 0) + (URGENT.includes(c.type) ? 0 : 1);
+      const cases = (await store.all("cases"))
+        .sort((a, b) => rank(a) - rank(b) || (a.status === "done" ? b.doneAt.localeCompare(a.doneAt) : a.createdAt.localeCompare(b.createdAt)))
+        .slice(0, 300).map((c) => forAdult(c, posts));
+      return send(res, 200, { me, cases });
+    }
+    if (req.method === "POST" && (k = m(/^\/api\/adult\/cases\/([\w-]+)\/(take|release|message|done|publish|remove)$/))) {
+      const [, id, action] = k;
+      const b = await readBody(req);
+      let problem = "";
+      const c = await store.update("cases", id, (x) => {
+        const take = () => { if (x.takenBy !== me) { x.takenBy = me; x.takenAt = now(); x.log.push({ at: now(), by: me, what: x.status === "new" ? "Took the request" : "Took over the request" }); } if (x.status === "new") x.status = "taken"; };
+        if (action === "take") take();
+        if (action === "release") { x.log.push({ at: now(), by: me, what: "Released the request" }); x.takenBy = ""; x.takenAt = ""; if (x.status === "taken") x.status = "new"; }
+        if (action === "message") {
+          const text = cleanText(b.text);
+          if (!text) { problem = "Write a message first."; return x; }
+          if (x.type === "review") { problem = "This is a post check, not a conversation."; return x; }
+          take();
+          x.messages.push({ from: "adult", name: me, text, at: now() });
+          if (x.status === "done") x.status = "taken";
+        }
+        if (action === "done") {
+          x.status = "done"; x.doneBy = me; x.doneAt = now(); x.outcome = cleanText(b.outcome, 200) || "Done";
+          if (!x.takenBy) { x.takenBy = me; x.takenAt = now(); }
+          x.log.push({ at: now(), by: me, what: "Marked done: " + x.outcome });
+        }
+        if (action === "publish" || action === "remove") {
+          if (x.type !== "review") { problem = "Only checked posts can be published or removed. Posts that showed danger stay hidden."; return x; }
+          x.status = "done"; x.doneBy = me; x.doneAt = now(); x.outcome = action === "publish" ? "Post published" : "Post removed";
+          if (!x.takenBy) { x.takenBy = me; x.takenAt = now(); }
+          x.log.push({ at: now(), by: me, what: x.outcome });
+        }
+        return x;
+      });
+      if (!c) return send(res, 404, { error: "Not found" });
+      if (problem) return send(res, 400, { error: problem });
+      if ((action === "publish" || action === "remove") && c.postId) {
+        await store.update("posts", c.postId, (x) => { x.status = action === "publish" ? "published" : "removed"; return x; });
+      }
+      return send(res, 200, { ok: true });
+    }
+    return send(res, 404, { error: "Not found" });
+  }
+  return false;
+}
