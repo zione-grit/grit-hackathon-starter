@@ -1,5 +1,5 @@
 {
-  "_about": "Topics a young person can add to a Social Space post (What Has Worked uses the topics in what-has-worked.json). The For you feed learns from these on the phone only. The Content team can change this list.",
+  "_about": "Topics a young person can add to a Social Space post (What Has Worked uses the topics in what-has-worked.json), and the kind starters offered when replying (from docs/peer-support-language.md). The For you feed learns from topics on the phone only. The Content team can change these lists.",
   "social": [
     "Friends",
     "School",
@@ -10,5 +10,13 @@
     "Pictures shared",
     "Online safety",
     "Fun"
+  ],
+  "replyStarters": [
+    "Thank you for sharing this. That took courage.",
+    "It's not your fault.",
+    "You're not the only one. This happens to other people too.",
+    "Do you want ideas, or do you just want someone to listen?",
+    "What helped me was…",
+    "There are people who can help. Talk to someone is in the menu."
   ]
 }

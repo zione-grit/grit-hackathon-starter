@@ -141,18 +141,20 @@ function forYoung(c) {
   };
 }
 // What a trained adult sees. Never the secret code.
-function forAdult(c, posts) {
+function forAdult(c, posts, replies = new Map()) {
   const { tokenHash, ...rest } = c;
-  const post = c.postId ? posts.get(c.postId) : null;
+  const reply = c.replyId ? replies.get(c.replyId) : null;
+  const post = c.postId ? posts.get(c.postId) : reply ? posts.get(reply.postId) : null;
+  if (reply) rest.reply = { text: reply.text, author: reply.author, status: reply.status };
   return { ...rest, post: post ? { text: post.text, author: post.author, space: post.space, tag: post.tag, status: post.status,
     hasImage: !!post.image, image: c.status !== "done" ? post.image || "" : "" } : null };
 }
 
-async function newCase({ type, pseudonym, topic = "", text = "", postId = "", space = "", reason = "" }) {
+async function newCase({ type, pseudonym, topic = "", text = "", postId = "", replyId = "", space = "", reason = "" }) {
   const token = crypto.randomBytes(24).toString("base64url");
   const c = {
     id: newId("c"), type, status: "new", createdAt: now(), pseudonym: cleanName(pseudonym),
-    topic, postId, space, reason, tokenHash: hash(token),
+    topic, postId, replyId, space, reason, tokenHash: hash(token),
     messages: text ? [{ from: "young", text, at: now() }] : [],
     takenBy: "", takenAt: "", doneBy: "", doneAt: "", outcome: "",
     log: [{ at: now(), by: "app", what: "Request received" }],
@@ -192,10 +194,12 @@ export async function handle(req, res, url, readBody, send) {
   // Posts
   if (req.method === "GET" && p === "/api/posts") {
     const space = url.searchParams.get("space");
+    const counts = {};
+    for (const x of await store.all("replies")) if (x.status === "published" && !x.hiddenByPoster) counts[x.postId] = (counts[x.postId] || 0) + 1;
     const posts = (await store.all("posts"))
       .filter((x) => x.space === space && x.status === "published")
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 200)
-      .map(({ id, author, text, tag, likes, createdAt, image }) => ({ id, author, text, tag, likes, createdAt, hasImage: !!image }));
+      .map(({ id, author, text, tag, likes, createdAt, image }) => ({ id, author, text, tag, likes, createdAt, hasImage: !!image, replies: counts[id] || 0 }));
     return send(res, 200, { posts, pictures: imageCheckReady() });
   }
   if (req.method === "GET" && (k = m(/^\/api\/posts\/([\w-]+)\/image$/))) {
@@ -216,6 +220,7 @@ export async function handle(req, res, url, readBody, send) {
       if (!allowed(req, "picture", 10)) return send(res, 429, { error: "You've shared a lot of pictures this hour. Try again later." });
     }
     if (!allowed(req, "post", 20)) return send(res, 429, { error: "You've posted a lot this hour. Try again a bit later." });
+    const ownerToken = crypto.randomBytes(18).toString("base64url");
     const result = text ? await checkPost(text) : { status: "published", reason: "", message: "", language: "" };
     // The picture is checked before anything is saved. One that looks sexual is never kept.
     let pic = null;
@@ -234,21 +239,76 @@ export async function handle(req, res, url, readBody, send) {
       id: newId("p"), space, author: cleanName(b.author), text, tag: cleanText(b.tag, 40),
       status: result.status === "published" && !image ? "published" : result.status === "with_adult" ? "hidden" : "held",
       likes: 0, createdAt: now(),
+      ownerHash: hash(ownerToken),
       // A post that shows danger keeps no picture. Other pictures wait for a trained adult.
       ...(image && result.status !== "with_adult" ? { image } : {}),
     };
     await store.put("posts", post);
-    if (post.status === "published") return send(res, 200, { status: "published", message: result.message, post, language: result.language });
+    if (post.status === "published") return send(res, 200, { status: "published", message: result.message, post: { id: post.id }, ownerToken, language: result.language });
     if (post.status === "held") {
       const reason = [image ? "Picture: check it before it shows" : "", pic?.categories.length ? "AI noticed: " + pic.categories.join(", ") : "", result.reason].filter(Boolean).join(" · ");
       await newCase({ type: "review", pseudonym: post.author, postId: post.id, space, reason });
       const message = image && result.status === "published" ? (await rules()).messages.pictureHeld : result.message;
-      return send(res, 200, { status: "held", message, language: result.language });
+      return send(res, 200, { status: "held", message, postId: post.id, ownerToken, language: result.language });
     }
     // Possible danger: not shown, a trained adult is told, and the young person can talk to them.
     const { c, token } = await newCase({ type: "danger", pseudonym: post.author, postId: post.id, space, reason: result.reason, text });
     return send(res, 200, { status: "with_adult", message: result.message, caseId: c.id, token, language: result.language });
   }
+  // Replies: Social Space only, words only, checked like posts. Never private messages.
+  if (req.method === "GET" && (k = m(/^\/api\/posts\/([\w-]+)\/replies$/))) {
+    const owner = url.searchParams.get("owner") || "";
+    const post = await store.get("posts", k[1]);
+    if (!post || post.status !== "published") return send(res, 404, { error: "Not found" });
+    const mine = !!owner && !!post.ownerHash && sameText(post.ownerHash, hash(owner));
+    const replies = (await store.all("replies"))
+      .filter((x) => x.postId === post.id && x.status === "published" && !x.hiddenByPoster)
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+      .map(({ id, author, text, createdAt }) => ({ id, author, text, createdAt }));
+    return send(res, 200, { replies, mine });
+  }
+  if (req.method === "POST" && (k = m(/^\/api\/posts\/([\w-]+)\/replies$/))) {
+    const b = await readBody(req);
+    const post = await store.get("posts", k[1]);
+    if (!post || post.status !== "published" || post.space !== "social") return send(res, 404, { error: "Not found" });
+    const text = cleanText(b.text, 500);
+    if (!text) return send(res, 400, { error: "Write a reply first." });
+    if (!allowed(req, "reply", 40)) return send(res, 429, { error: "You've replied a lot this hour. Try again a bit later." });
+    const result = await checkPost(text);
+    if (result.status === "sent_back") return send(res, 200, { status: "sent_back", message: result.message, language: result.language });
+    const reply = {
+      id: newId("r"), postId: post.id, author: cleanName(b.author), text, createdAt: now(),
+      status: result.status === "published" ? "published" : result.status === "held" ? "held" : "hidden",
+    };
+    await store.put("replies", reply);
+    if (reply.status === "published") return send(res, 200, { status: "published", message: "", language: result.language });
+    if (reply.status === "held") {
+      await newCase({ type: "review", pseudonym: reply.author, replyId: reply.id, space: "social", reason: "Reply: " + result.reason });
+      return send(res, 200, { status: "held", message: result.message, language: result.language });
+    }
+    const { c, token } = await newCase({ type: "danger", pseudonym: reply.author, replyId: reply.id, space: "social", reason: "In a reply: " + result.reason, text });
+    return send(res, 200, { status: "with_adult", message: result.message, caseId: c.id, token, language: result.language });
+  }
+  if (req.method === "POST" && (k = m(/^\/api\/replies\/([\w-]+)\/(hide|report)$/))) {
+    const [, id, action] = k;
+    const b = await readBody(req);
+    const reply = await store.get("replies", id);
+    if (!reply || reply.status !== "published") return send(res, 404, { error: "Not found" });
+    if (action === "hide") {
+      // Only the person who wrote the post can hide replies under it.
+      const post = await store.get("posts", reply.postId);
+      if (!post?.ownerHash || !b.owner || !sameText(post.ownerHash, hash(String(b.owner)))) return send(res, 403, { error: "Only the person who posted can hide replies." });
+      await store.update("replies", id, (x) => { x.hiddenByPoster = true; return x; });
+      return send(res, 200, { ok: true });
+    }
+    if (!allowed(req, "report", 20)) return send(res, 429, { error: "Try again a bit later." });
+    await store.update("replies", id, (x) => { x.status = "reported"; return x; });
+    const why = REPORT_REASONS[b.reason] ? b.reason : "unkind";
+    const c = await newCase({ type: "review", pseudonym: reply.author, replyId: id, space: "social", reason: `Reply reported by ${cleanName(b.by)}: ${REPORT_REASONS[why]}` });
+    if (why === "danger" || why === "sexual") await store.update("cases", c.c.id, (x) => { x.urgent = true; return x; });
+    return send(res, 200, { ok: true });
+  }
+
   if (req.method === "POST" && (k = m(/^\/api\/posts\/([\w-]+)\/(like|report)$/))) {
     const [, id, action] = k;
     if (!allowed(req, action, action === "like" ? 200 : 20)) return send(res, 429, { error: "Try again a bit later." });
@@ -321,10 +381,11 @@ export async function handle(req, res, url, readBody, send) {
     }
     if (req.method === "GET" && p === "/api/adult/cases") {
       const posts = new Map((await store.all("posts")).map((x) => [x.id, x]));
+      const replies = new Map((await store.all("replies")).map((x) => [x.id, x]));
       const rank = (c) => (c.status === "done" ? 2 : 0) + (isUrgent(c) ? 0 : 1);
       const cases = (await store.all("cases"))
         .sort((a, b) => rank(a) - rank(b) || (a.status === "done" ? b.doneAt.localeCompare(a.doneAt) : a.createdAt.localeCompare(b.createdAt)))
-        .slice(0, 300).map((c) => forAdult(c, posts));
+        .slice(0, 300).map((c) => forAdult(c, posts, replies));
       return send(res, 200, { me, cases });
     }
     if (req.method === "POST" && (k = m(/^\/api\/adult\/cases\/([\w-]+)\/(take|release|message|done|publish|remove)$/))) {
@@ -350,7 +411,7 @@ export async function handle(req, res, url, readBody, send) {
         }
         if (action === "publish" || action === "remove") {
           if (x.type !== "review") { problem = "Only checked posts can be published or removed. Posts that showed danger stay hidden."; return x; }
-          x.status = "done"; x.doneBy = me; x.doneAt = now(); x.outcome = action === "publish" ? "Post published" : "Post removed";
+          x.status = "done"; x.doneBy = me; x.doneAt = now(); x.outcome = (x.replyId ? "Reply " : "Post ") + (action === "publish" ? "published" : "removed");
           if (!x.takenBy) { x.takenBy = me; x.takenAt = now(); }
           x.log.push({ at: now(), by: me, what: x.outcome });
         }
@@ -358,7 +419,10 @@ export async function handle(req, res, url, readBody, send) {
       });
       if (!c) return send(res, 404, { error: "Not found" });
       if (problem) return send(res, 400, { error: problem });
-      if ((action === "publish" || action === "remove") && c.postId) {
+      if ((action === "publish" || action === "remove") && c.replyId) {
+        await store.update("replies", c.replyId, (x) => { x.status = action === "publish" ? "published" : "removed"; return x; });
+      }
+      if ((action === "publish" || action === "remove") && c.postId && !c.replyId) {
         await store.update("posts", c.postId, (x) => { x.status = action === "publish" ? "published" : "removed"; if (action === "remove") delete x.image; return x; });
       }
       return send(res, 200, { ok: true });

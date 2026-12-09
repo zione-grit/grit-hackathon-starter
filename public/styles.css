@@ -159,3 +159,12 @@ main .seg button:not(.link) { background: #fff; color: var(--ink); border: 0; bo
 main .seg button.on:not(.link) { background: var(--accent, #0e7490); color: #fff; }
 .more[hidden] { display: none; }
 main .post button.dots:hover, main .post button.dots:focus-visible { background: var(--soft); border-radius: 6px; }
+
+/* Replies under Social Space posts */
+.replies { border-top: 1px solid #e5e7eb; margin-top: 8px; padding-top: 8px; }
+.replies[hidden] { display: none; }
+.reply { background: var(--soft); border-radius: 8px; padding: 6px 10px; margin-bottom: 6px; }
+.reply p { margin: 2px 0; }
+main .starters button.chip:not(.link) { font-size: 12px; padding: 4px 10px; text-align: left; }
+main .chips.starters { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 4px; scrollbar-width: thin; }
+main .starters button.chip:not(.link) { white-space: nowrap; flex: none; }

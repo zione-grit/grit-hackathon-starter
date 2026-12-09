@@ -73,6 +73,7 @@ function freshState() {
     liked: {},
     interests: {},   // topic -> points, for the For you feed (this phone only)
     hiddenPosts: {}, // posts hidden with "Hide this post for me"
+    myPosts: {},     // post id -> private code, so the poster can hide replies on their own post
     myRequests: [], // [{ id, token, type, createdAt }]
   };
 }
@@ -606,9 +607,36 @@ async function space(kind) {
         ${p.text ? `<p class="ugc">${esc(p.text)}</p>` : ""}
         <div class="row">
           <button class="link small" data-like="${esc(p.id)}" ${state.liked[p.id] ? "disabled" : ""}>${isWorked ? "This helped" : "Like"} (${p.likes})</button>
+          ${isWorked ? "" : `<button class="link small" data-replies="${esc(p.id)}" aria-expanded="${openReplies.has(p.id)}">${p.replies ? `Replies (${p.replies})` : "Reply"}</button>`}
         </div>
+        ${isWorked ? "" : `<div class="replies" id="rep-${esc(p.id)}" ${openReplies.has(p.id) ? "" : "hidden"}></div>`}
         <div class="more" id="more-${esc(p.id)}" hidden></div>
       </article>`).join("") : `<p class="muted small">${filter || search ? "No posts match." : "No posts here yet."}</p>`;
+    openReplies.forEach((id) => document.getElementById("rep-" + id) && loadReplies(id));
+  };
+
+  // Replies: words only, checked like posts, public in the space (never private messages).
+  // The person who wrote the post can hide replies under it.
+  const openReplies = new Set();
+  const loadReplies = async (id) => {
+    const box = document.getElementById("rep-" + id);
+    if (!box) return;
+    const draft = box.querySelector("textarea")?.value || "";
+    let r;
+    try { r = await api("GET", `/api/posts/${id}/replies${state.myPosts[id] ? "?owner=" + encodeURIComponent(state.myPosts[id]) : ""}`); }
+    catch { box.innerHTML = `<p class="small">Replies didn't load. <button class="link small" data-replies-retry="${esc(id)}">Try again</button></p>`; return; }
+    box.innerHTML = `
+      ${r.replies.map((x) => `<div class="reply" data-reply="${esc(x.id)}">
+        <div class="post-top"><p class="meta"><span class="ugc">${esc(x.author)}</span> · ${when(x.createdAt)}</p>
+          <button class="dots" data-rmore="${esc(x.id)}" aria-label="More options">⋯</button></div>
+        <p class="ugc">${esc(x.text)}</p>
+        <div class="more" id="rmore-${esc(x.id)}" hidden></div>
+      </div>`).join("") || `<p class="small muted">No replies yet. Be the first to say something kind.</p>`}
+      <div class="chips starters">${feedTopics.replyStarters.map((t) => `<button class="chip" data-starter="${esc(id)}">${esc(t)}</button>`).join("")}</div>
+      <textarea rows="2" maxlength="500" data-reply-text="${esc(id)}" placeholder="Write a kind reply" aria-label="Your reply">${esc(draft)}</textarea>
+      <div class="row"><button class="small-btn" data-send-reply="${esc(id)}">Reply as ${esc(state.pseudonym)}</button></div>
+      <div class="small" id="rfb-${esc(id)}" aria-live="polite"></div>`;
+    box.dataset.mine = r.mine ? "1" : "";
   };
   // Quietly tries again (the server may be waking up); the note shows only if it still fails.
   const load = async (tries = 3) => {
@@ -671,6 +699,7 @@ async function space(kind) {
       const r = await api("POST", "/api/posts", { space: kind, author: state.pseudonym, text, tag, image: picture || undefined });
       followLanguage(r.language);
       if (r.status === "sent_back") { fb.innerHTML = `<p class="notice">${esc(t(r.message))}</p>`; return; }
+      if (r.ownerToken) { state.myPosts[r.post?.id || r.postId] = r.ownerToken; save(); }
       document.getElementById("text").value = ""; picture = ""; drawPicture();
       learn(tag, "post");
       if (r.status === "published") { fb.innerHTML = ""; await load(); return; }
@@ -690,6 +719,62 @@ async function space(kind) {
     const el = (sel) => e.target.closest(sel);
     const post = (id) => posts.find((p) => p.id === id);
     let b;
+    if ((b = el("[data-replies]")) || (b = el("[data-replies-retry]"))) {
+      const id = b.dataset.replies || b.dataset.repliesRetry, box = document.getElementById("rep-" + id);
+      if (b.dataset.replies && openReplies.has(id)) { openReplies.delete(id); box.hidden = true; b.setAttribute("aria-expanded", "false"); return; }
+      openReplies.add(id); box.hidden = false; b.setAttribute("aria-expanded", "true");
+      box.innerHTML = `<p class="small muted">Loading replies…</p>`;
+      return loadReplies(id);
+    }
+    if ((b = el("[data-starter]"))) {
+      const ta = document.querySelector(`textarea[data-reply-text="${b.dataset.starter}"]`);
+      ta.value = (ta.value ? ta.value.trimEnd() + " " : "") + b.textContent; ta.focus();
+      return;
+    }
+    if ((b = el("[data-send-reply]"))) {
+      const id = b.dataset.sendReply, ta = document.querySelector(`textarea[data-reply-text="${id}"]`), fbx = document.getElementById("rfb-" + id);
+      const text = ta.value.trim();
+      if (!text) return;
+      b.disabled = true;
+      try {
+        const r = await api("POST", `/api/posts/${id}/replies`, { author: state.pseudonym, text });
+        followLanguage(r.language);
+        if (r.status === "sent_back") { fbx.innerHTML = `<p class="notice">${esc(t(r.message))}</p>`; return; }
+        ta.value = "";
+        learn(post(id)?.tag, "post");
+        if (r.status === "published") { post(id).replies++; const cb = document.querySelector(`[data-replies="${id}"]`); if (cb) cb.textContent = `Replies (${post(id).replies})`; return loadReplies(id); }
+        if (r.status === "with_adult") {
+          rememberRequest({ id: r.caseId, token: r.token, type: "danger", createdAt: new Date().toISOString() });
+          fbx.innerHTML = `<div class="notice care"><p>${withCalls(t(r.message))}</p><a href="#talk/${esc(r.caseId)}">${esc(t("Open your conversation"))}</a></div>`;
+          return;
+        }
+        fbx.innerHTML = `<p class="notice">${esc(t(r.message))}</p>`;
+      } catch (err) { fbx.innerHTML = `<p class="notice">${esc(err.message)}</p>`; }
+      finally { b.disabled = false; }
+      return;
+    }
+    if ((b = el("[data-rmore]"))) {
+      const id = b.dataset.rmore, box = document.getElementById("rmore-" + id);
+      const mine = !!b.closest(".replies").dataset.mine;
+      if (!box.hidden) { box.hidden = true; return; }
+      box.hidden = false;
+      box.innerHTML = `${mine ? `<button class="link" data-rhide="${esc(id)}">Hide this reply from my post</button>` : ""}
+        <p class="small"><b>Report this reply:</b></p>
+        ${REPORT_REASONS.map(([k, label]) => `<button class="link" data-rreport="${esc(id)}" data-why="${k}">${esc(label)}</button>`).join("")}`;
+      return;
+    }
+    if ((b = el("[data-rhide]")) || (b = el("[data-rreport]"))) {
+      const id = b.dataset.rhide || b.dataset.rreport, postId = b.closest(".replies").id.slice(4);
+      try {
+        if (b.dataset.rhide) await api("POST", `/api/replies/${id}/hide`, { owner: state.myPosts[postId] });
+        else await api("POST", `/api/replies/${id}/report`, { by: state.pseudonym, reason: b.dataset.why });
+        post(postId).replies = Math.max(0, post(postId).replies - 1);
+        const cb = document.querySelector(`[data-replies="${postId}"]`); if (cb) cb.textContent = post(postId).replies ? `Replies (${post(postId).replies})` : "Reply";
+        await loadReplies(postId);
+        document.getElementById("rfb-" + postId).innerHTML = `<p class="notice">${b.dataset.rhide ? "Hidden from your post." : "Thanks for telling us. The reply is hidden until a trained adult checks it."}</p>`;
+      } catch (err) { alert(err.message); }
+      return;
+    }
     if ((b = el("[data-like]"))) {
       const id = b.dataset.like;
       b.disabled = true; state.liked[id] = true; learn(post(id)?.tag, "like");
@@ -892,12 +977,14 @@ function caseCard(c, me, isOpen, draft = "") {
   const chat = c.type !== "review";
   return `<details class="case post ${urgent && c.status !== "done" ? "urgent" : ""}" data-id="${esc(c.id)}" ${isOpen ? "open" : ""}>
     <summary>
-      <span class="meta">${c.urgent ? "URGENT REPORT" : c.type === "review" && c.post?.hasImage ? "Picture to check" : TYPE_LABEL[c.type]} · ${esc(c.pseudonym)} · reached out ${clock(c.createdAt)}</span><br>
+      <span class="meta">${c.urgent ? "URGENT REPORT" : c.type === "review" && c.reply ? "Reply to check" : c.type === "review" && c.post?.hasImage ? "Picture to check" : TYPE_LABEL[c.type]} · ${esc(c.pseudonym)} · reached out ${clock(c.createdAt)}</span><br>
       <span class="small">${status}</span>
       ${c.topic ? `<br><span class="small muted">About: ${esc(c.topic)}</span>` : ""}
     </summary>
     ${c.reason ? `<p class="small muted">${esc(c.reason)}${c.space ? " · in " + (c.space === "worked" ? "What Has Worked" : "Social Space") : ""}</p>` : ""}
-    ${c.post && !chat ? `${c.post.image ? `<img class="shot" src="${esc(c.post.image)}" alt="The picture in this post">` : c.post.hasImage ? `<p class="small muted">The post had a picture.</p>` : ""}${c.post.text ? `<blockquote>${esc(c.post.text)}</blockquote>${translateLink(c.id + ":post", c.post.text)}` : ""}` : ""}
+    ${c.reply ? `<p class="small muted">In reply to: <span class="ugc">${esc((c.post?.text || "a post").slice(0, 140))}</span></p>` : ""}
+    ${c.reply && !chat ? `<blockquote>${esc(c.reply.text)}</blockquote>${translateLink(c.id + ":reply", c.reply.text)}` : ""}
+    ${c.post && !chat && !c.reply ? `${c.post.image ? `<img class="shot" src="${esc(c.post.image)}" alt="The picture in this post">` : c.post.hasImage ? `<p class="small muted">The post had a picture.</p>` : ""}${c.post.text ? `<blockquote>${esc(c.post.text)}</blockquote>${translateLink(c.id + ":post", c.post.text)}` : ""}` : ""}
     ${chat ? `<div class="chat">${c.messages.map((m, i) => `<div class="bubble ${m.from === "adult" ? "adult" : "young"}"><p>${esc(m.text)}</p>${m.from === "adult" ? "" : translateLink(c.id + ":" + i, m.text)}<span>${m.from === "adult" ? esc(m.name) : esc(c.pseudonym)} · ${clock(m.at)}</span></div>`).join("") || `<p class="small muted">No messages yet.</p>`}</div>
       <textarea data-reply="${esc(c.id)}" rows="2" placeholder="Reply to ${esc(c.pseudonym)}">${esc(draft)}</textarea>
       <div class="row"><button data-act="message" data-id="${esc(c.id)}">Send reply</button></div>` : ""}
