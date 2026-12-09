@@ -145,6 +145,9 @@ async function whoIs(device) {
   return store.get("people", hash(device));
 }
 const nextChange = (p) => p.changedAt ? new Date(new Date(p.changedAt).getTime() + NAME_DAYS * 86_400_000) : null;
+const PAUSE_DAYS = 7;
+const isPaused = (p) => !!p?.pausedUntil && new Date(p.pausedUntil) > new Date();
+const PAUSED = "You can't post or reply for a few days, because some of your posts broke the rules. You can still talk to a trained adult any time.";
 const forPhone = (p, device) => ({ device, name: p.name, nextChange: nextChange(p)?.toISOString() || "" });
 
 // ---------- Helpers ----------
@@ -170,9 +173,9 @@ function forYoung(c) {
   };
 }
 // What a trained adult sees. Never the secret code.
-function forAdult(c, posts, replies = new Map(), week = new Map()) {
+function forAdult(c, posts, replies = new Map(), week = new Map(), people = new Map()) {
   const { tokenHash, personId, ...rest } = c;
-  rest.person = personId ? { label: personLabel(personId), ...(week.get(personId) || { notShown: 0, requests: 0 }) } : null;
+  rest.person = personId ? { label: personLabel(personId), ...(week.get(personId) || { notShown: 0, requests: 0 }), pausedUntil: isPaused(people.get(personId)) ? people.get(personId).pausedUntil : "" } : null;
   const reply = c.replyId ? replies.get(c.replyId) : null;
   const post = c.postId ? posts.get(c.postId) : reply ? posts.get(reply.postId) : null;
   if (reply) rest.reply = { text: reply.text, author: reply.author, status: reply.status };
@@ -264,6 +267,7 @@ export async function handle(req, res, url, readBody, send) {
     const b = await readBody(req, 800_000);
     const me = await whoIs(b.device);
     if (!me) return send(res, 401, { error: "Please reload the app." });
+    if (isPaused(me)) return send(res, 403, { error: PAUSED });
     const space = SPACES.includes(b.space) ? b.space : null;
     const text = cleanText(b.text);
     const image = b.image ? String(b.image) : "";
@@ -325,6 +329,7 @@ export async function handle(req, res, url, readBody, send) {
     const b = await readBody(req);
     const me = await whoIs(b.device);
     if (!me) return send(res, 401, { error: "Please reload the app." });
+    if (isPaused(me)) return send(res, 403, { error: PAUSED });
     const post = await store.get("posts", k[1]);
     if (!post || post.status !== "published" || post.space !== "social") return send(res, 404, { error: "Not found" });
     const text = cleanText(b.text, 500);
@@ -337,13 +342,22 @@ export async function handle(req, res, url, readBody, send) {
       status: result.status === "published" ? "published" : result.status === "held" ? "held" : "hidden",
     };
     await store.put("replies", reply);
-    if (reply.status === "published") return send(res, 200, { status: "published", message: "", language: result.language });
+    if (reply.status === "published") return send(res, 200, { status: "published", message: "", replyId: reply.id, language: result.language });
     if (reply.status === "held") {
       await newCase({ type: "review", pseudonym: reply.author, personId: me.id, replyId: reply.id, space: "social", reason: "Reply: " + result.reason });
       return send(res, 200, { status: "held", message: result.message, language: result.language });
     }
     const { c, token } = await newCase({ type: "danger", pseudonym: reply.author, personId: me.id, replyId: reply.id, space: "social", reason: "In a reply: " + result.reason, text });
     return send(res, 200, { status: "with_adult", message: result.message, caseId: c.id, token, language: result.language });
+  }
+  // Delete your own post or reply. It is hidden, not erased, so a trained adult can still see it if it was reported.
+  if (req.method === "POST" && (k = m(/^\/api\/(posts|replies)\/([\w-]+)\/delete$/))) {
+    const [, kind, id] = k;
+    const me = await whoIs((await readBody(req)).device);
+    const item = await store.get(kind, id);
+    if (!me || !item || item.personId !== me.id || item.status === "deleted") return send(res, 404, { error: "Not found" });
+    await store.update(kind, id, (x) => { x.status = "deleted"; x.deletedAt = now(); if (!["reported", "held"].includes(item.status)) delete x.image; return x; });
+    return send(res, 200, { ok: true });
   }
   if (req.method === "POST" && (k = m(/^\/api\/replies\/([\w-]+)\/(hide|report)$/))) {
     const [, id, action] = k;
@@ -366,13 +380,14 @@ export async function handle(req, res, url, readBody, send) {
     return send(res, 200, { ok: true });
   }
 
-  if (req.method === "POST" && (k = m(/^\/api\/posts\/([\w-]+)\/(like|report)$/))) {
+  if (req.method === "POST" && (k = m(/^\/api\/posts\/([\w-]+)\/(like|unlike|report)$/))) {
     const [, id, action] = k;
-    if (!allowed(req, action, action === "like" ? 200 : 20)) return send(res, 429, { error: "Try again a bit later." });
+    if (!allowed(req, action, action === "report" ? 20 : 200)) return send(res, 429, { error: "Try again a bit later." });
     const b = await readBody(req);
     const post = await store.update("posts", id, (x) => {
       if (x.status !== "published") return x;
       if (action === "like") x.likes = (x.likes || 0) + 1;
+      else if (action === "unlike") x.likes = Math.max(0, (x.likes || 0) - 1);
       else x.status = "reported";
       return x;
     });
@@ -446,12 +461,23 @@ export async function handle(req, res, url, readBody, send) {
       const add = (id, key) => { if (!id) return; const w = week.get(id) || { notShown: 0, requests: 0 }; w[key]++; week.set(id, w); };
       for (const x of [...posts.values(), ...replies.values()]) if (x.createdAt >= since && x.status !== "published") add(x.personId, "notShown");
       const allCases = await store.all("cases");
+      const people = new Map((await store.all("people")).map((x) => [x.id, x]));
       for (const x of allCases) if (x.createdAt >= since && x.type !== "review") add(x.personId, "requests");
       const rank = (c) => (c.status === "done" ? 2 : 0) + (isUrgent(c) ? 0 : 1);
       const cases = allCases
         .sort((a, b) => rank(a) - rank(b) || (a.status === "done" ? b.doneAt.localeCompare(a.doneAt) : a.createdAt.localeCompare(b.createdAt)))
-        .slice(0, 300).map((c) => forAdult(c, posts, replies, week));
+        .slice(0, 300).map((c) => forAdult(c, posts, replies, week, people));
       return send(res, 200, { me, cases });
+    }
+    if (req.method === "POST" && (k = m(/^\/api\/adult\/cases\/([\w-]+)\/(pause|unpause)$/))) {
+      const [, id, action] = k;
+      const c = await store.get("cases", id);
+      if (!c?.personId) return send(res, 404, { error: "This request isn't linked to a phone." });
+      const until = action === "pause" ? new Date(Date.now() + PAUSE_DAYS * 86_400_000).toISOString() : "";
+      const person = await store.update("people", c.personId, (x) => { x.pausedUntil = until; return x; });
+      if (!person) return send(res, 404, { error: "Not found" });
+      await store.update("cases", id, (x) => { x.log.push({ at: now(), by: me, what: action === "pause" ? `Paused ${personLabel(c.personId)} from posting for ${PAUSE_DAYS} days` : `Let ${personLabel(c.personId)} post again` }); return x; });
+      return send(res, 200, { ok: true, pausedUntil: until });
     }
     if (req.method === "POST" && (k = m(/^\/api\/adult\/cases\/([\w-]+)\/(take|release|message|done|publish|remove)$/))) {
       const [, id, action] = k;

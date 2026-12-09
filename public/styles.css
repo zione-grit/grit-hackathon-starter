@@ -168,3 +168,7 @@ main .post button.dots:hover, main .post button.dots:focus-visible { background:
 main .starters button.chip:not(.link) { font-size: 12px; padding: 4px 10px; text-align: left; }
 main .chips.starters { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 4px; scrollbar-width: thin; }
 main .starters button.chip:not(.link) { white-space: nowrap; flex: none; }
+
+/* Help centre */
+ul.sources { padding-left: 18px; }
+ul.sources li { margin: 6px 0; }

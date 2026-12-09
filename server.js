@@ -73,7 +73,7 @@ const server = http.createServer(async (req, res) => {
       if (req.method === "GET" && url.pathname === "/api/status") {
         return send(res, 200, { ai: !!client, translate: translateReady(), adults: adultsReady(), storage: storeKind() });
       }
-      if (req.method === "GET" && url.pathname === "/api/topics") return send(res, 200, { topics: await readTopics() });
+      if (req.method === "GET" && url.pathname === "/api/topics") return send(res, 200, { topics: await readTopics(), sources: await readSources() });
       if (req.method === "POST" && url.pathname === "/api/secondthought") {
         const body = await readBody(req, 20_000);
         const text = String(body.text || "").trim().slice(0, MAX_POST_CHARS);
@@ -136,6 +136,12 @@ const server = http.createServer(async (req, res) => {
     send(res, 500, { error: "Something went wrong." });
   }
 });
+
+// Trusted websites for the Help centre (the same list Fact-Check uses for sources).
+async function readSources() {
+  try { return JSON.parse(await fs.readFile(path.join(here, "ai", "trusted-sources.json"), "utf8")).sources.map(({ name, url, for: about }) => ({ name, url, for: about || "" })); }
+  catch { return []; }
+}
 
 // The guides: the topic files in ai/factsheet, shown in the app as well as used by Fact-Check.
 async function readTopics() {

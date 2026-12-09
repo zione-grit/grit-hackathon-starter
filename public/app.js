@@ -89,6 +89,8 @@ function freshState() {
     interests: {},   // topic -> points, for the For you feed (this phone only)
     hiddenPosts: {}, // posts hidden with "Hide this post for me"
     myPosts: {},     // post id -> private code, so the poster can hide replies on their own post
+    myReplies: {},   // replies written on this phone, so they can be deleted
+    blocked: {},     // made-up names blocked on this phone
     myRequests: [], // [{ id, token, type, createdAt }]
   };
 }
@@ -121,17 +123,19 @@ function home() {
       <a class="card" href="#second"><b>Second Thought</b><span>Paste a message before you send it, and get a second opinion</span></a>
       <a class="card" href="#social"><b>Social Space</b><span>Talk with others, under a made-up name</span></a>
       <a class="card" href="#worked"><b>What Has Worked</b><span>Tips from young people who've been there</span></a>
-      <a class="card" href="#guides"><b>Guides</b><span>Sextortion, scams, bullying, fake news and more</span></a>
+      <a class="card" href="#guides"><b>Help centre</b><span>Help numbers, guides on sextortion, scams, bullying and more, and trusted websites</span></a>
       <a class="card" href="#talk"><b>Talk to someone</b><span>A trained adult, only if and when you want to</span></a>
     </div>
     <p class="small muted">The leaf at the top is for help and quick exit. We never read your messages or your feed.</p>
     ${checkedLanguages().length ? `<p class="small">Help messages in <select id="helpLang" class="inline" aria-label="Language for help messages"><option value="">English</option>${checkedLanguages().map(([k, l]) => `<option value="${k}" ${state.helpLang === k ? "selected" : ""}>${esc(l.name)}</option>`).join("")}</select></p>` : ""}
     <details class="small"><summary>My data on this phone</summary>
       <p>Your Control Centre progress, your For you topics and the codes for your conversations are kept only on this phone. Our server knows your made-up name, never who you are. Clearing gives you a new name.</p>
+      ${Object.keys(state.blocked).length ? `<p>Blocked: ${Object.keys(state.blocked).map((n) => `<span class="ugc">${esc(n)}</span> <button class="link small" data-unblock="${esc(n)}">unblock</button>`).join(" · ")}</p>` : ""}
       <button class="link small" id="reset">Clear everything on this phone</button>
     </details>`;
   const hl = document.getElementById("helpLang");
   if (hl) hl.onchange = () => { state.helpLang = hl.value; state.helpLangChosen = true; save(); applyHelpLanguage(); };
+  screen.querySelectorAll("[data-unblock]").forEach((b) => b.onclick = () => { delete state.blocked[b.dataset.unblock]; save(); home(); document.querySelector("details.small").open = true; });
   document.getElementById("reset").onclick = () => {
     if (!confirm("Clear your name, progress and conversations from this phone? You won't be able to see your old conversations again.")) return;
     localStorage.removeItem(STORE_KEY); state = freshState(); for (const app of PHONE_APPS) state.phone.apps[app] = { limit: 0, paused: false }; save(); ensureMe(); home();
@@ -514,17 +518,25 @@ function second() {
 }
 
 // ---------- Guides (the same topic files Fact-Check uses) ----------
-let topicsCache = null;
+let sourcesCache = null, topicsCache = null;
 async function guides(id) {
   screen.innerHTML = `<p class="muted">Loading…</p>`;
-  try { topicsCache ||= (await api("GET", "/api/topics")).topics; } catch { screen.innerHTML = `<p>Could not load the guides. Try again in a minute.</p>`; return; }
+  try { if (!topicsCache) { const r = await api("GET", "/api/topics"); topicsCache = r.topics; sourcesCache = r.sources; } }
+  catch { screen.innerHTML = `<h1>Help centre</h1><h2 class="section">Get help now</h2>${helpNumbers(help.numbers.length)}<p class="small">The guides didn't load. Try again in a minute.</p>`; return; }
   const t = id && topicsCache.find((x) => x.id === id);
   if (!t) {
-    screen.innerHTML = `<h1>Guides</h1><p class="muted">What's true, the myths we see, signs to watch for, and what you can do.</p>
-      <div class="cards">${topicsCache.map((x) => `<a class="card" href="#guides/${esc(x.id)}"><b>${esc(x.title)}</b></a>`).join("")}</div>`;
+    screen.innerHTML = `<h1>Help centre</h1>
+      <h2 class="section">Get help now</h2>
+      <p class="small muted">Tap a number to call it.</p>
+      ${helpNumbers(help.numbers.length)}
+      <p><button class="link" data-go="talk">Or write to a trained adult in the app</button></p>
+      <h2 class="section">Guides</h2>
+      <p class="small muted">What's true, the myths we see, signs to watch for, and what you can do.</p>
+      <div class="cards">${topicsCache.map((x) => `<a class="card" href="#guides/${esc(x.id)}"><b>${esc(x.title)}</b></a>`).join("")}</div>
+      ${sourcesCache?.length ? `<h2 class="section">Trusted websites</h2><ul class="sources">${sourcesCache.map((x) => `<li><a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.name)}</a>${x.for ? ` <span class="small muted">${esc(x.for)}</span>` : ""}</li>`).join("")}</ul>` : ""}`;
     return;
   }
-  screen.innerHTML = `<p><a href="#guides">← All guides</a></p><h1>${esc(t.title)}</h1><div class="guide">${markdown(t.body)}</div>
+  screen.innerHTML = `<p><a href="#guides">← Help centre</a></p><h1>${esc(t.title)}</h1><div class="guide">${markdown(t.body)}</div>
     <p class="care small">Need to talk? <button class="link" data-go="talk">Talk to someone</button></p>`;
 }
 
@@ -555,7 +567,7 @@ const REPORT_REASONS = [
   ["danger", "Someone may be in danger"], ["sexual", "Sexual or nude content"], ["unkind", "Unkind or bullying"],
   ["personal", "Shares someone's personal details"], ["spam", "Spam or scam"],
 ];
-const LIKE_POINTS = { like: 3, post: 2, topic: 1, hide: -3, report: -3 };
+const LIKE_POINTS = { like: 3, unlike: -3, post: 2, topic: 1, hide: -3, report: -3 };
 
 function learn(tag, how) {
   if (!tag) return;
@@ -566,6 +578,14 @@ function learn(tag, how) {
 function forYouScore(p) {
   const hours = (Date.now() - new Date(p.createdAt)) / 3_600_000;
   return (state.interests[p.tag] || 0) * 2 - hours / 12 + Math.min(p.likes, 20) / 10 - (state.liked[p.id] ? 3 : 0);
+}
+
+// Block: hides a made-up name's posts and replies on this phone. Undo it in Home → My data on this phone.
+function blockPerson(name) {
+  if (!name || name === state.pseudonym) return false;
+  if (!confirm(`Block ${name}? You won't see their posts or replies on this phone. You can unblock them on Home, under "My data on this phone".`)) return false;
+  state.blocked[name] = true; save();
+  return true;
 }
 
 async function space(kind) {
@@ -610,7 +630,7 @@ async function space(kind) {
     document.getElementById("resetLearn").hidden = m !== "foryou" || !Object.keys(state.interests).length;
   };
   const draw = () => {
-    let shown = posts.filter((p) => !state.hiddenPosts[p.id] && (!filter || p.tag === filter) && (!search || p.text.toLowerCase().includes(search)));
+    let shown = posts.filter((p) => !state.hiddenPosts[p.id] && !state.blocked[p.author] && (!filter || p.tag === filter) && (!search || p.text.toLowerCase().includes(search)));
     if (mode === "foryou") shown = shown.map((p) => [forYouScore(p), p]).sort((a, b) => b[0] - a[0]).map(([, p]) => p);
     document.getElementById("feed").innerHTML = shown.length ? shown.map((p) => `
       <article class="post" data-post="${esc(p.id)}">
@@ -621,7 +641,7 @@ async function space(kind) {
         ${p.hasImage ? `<img class="shot" loading="lazy" src="/api/posts/${esc(p.id)}/image" alt="Picture shared with the post">` : ""}
         ${p.text ? `<p class="ugc">${esc(p.text)}</p>` : ""}
         <div class="row">
-          <button class="link small" data-like="${esc(p.id)}" ${state.liked[p.id] ? "disabled" : ""}>${isWorked ? "This helped" : "Like"} (${p.likes})</button>
+          <button class="link small" data-like="${esc(p.id)}" aria-pressed="${!!state.liked[p.id]}">${state.liked[p.id] ? (isWorked ? "This helped ✓" : "Liked ✓") : (isWorked ? "This helped" : "Like")} (${p.likes})</button>
           ${isWorked ? "" : `<button class="link small" data-replies="${esc(p.id)}" aria-expanded="${openReplies.has(p.id)}">${p.replies ? `Replies (${p.replies})` : "Reply"}</button>`}
         </div>
         ${isWorked ? "" : `<div class="replies" id="rep-${esc(p.id)}" ${openReplies.has(p.id) ? "" : "hidden"}></div>`}
@@ -641,7 +661,7 @@ async function space(kind) {
     try { r = await api("GET", `/api/posts/${id}/replies${state.myPosts[id] ? "?owner=" + encodeURIComponent(state.myPosts[id]) : ""}`); }
     catch { box.innerHTML = `<p class="small">Replies didn't load. <button class="link small" data-replies-retry="${esc(id)}">Try again</button></p>`; return; }
     box.innerHTML = `
-      ${r.replies.map((x) => `<div class="reply" data-reply="${esc(x.id)}">
+      ${r.replies.filter((x) => !state.blocked[x.author]).map((x) => `<div class="reply" data-reply="${esc(x.id)}" data-author="${esc(x.author)}">
         <div class="post-top"><p class="meta"><span class="ugc">${esc(x.author)}</span> · ${when(x.createdAt)}</p>
           <button class="dots" data-rmore="${esc(x.id)}" aria-label="More options">⋯</button></div>
         <p class="ugc">${esc(x.text)}</p>
@@ -768,7 +788,7 @@ async function space(kind) {
         if (r.status === "sent_back") { fbx.innerHTML = `<p class="notice">${esc(t(r.message))}</p>`; return; }
         ta.value = "";
         learn(post(id)?.tag, "post");
-        if (r.status === "published") { post(id).replies++; const cb = document.querySelector(`[data-replies="${id}"]`); if (cb) cb.textContent = `Replies (${post(id).replies})`; return loadReplies(id); }
+        if (r.status === "published") { if (r.replyId) { state.myReplies[r.replyId] = true; save(); } post(id).replies++; const cb = document.querySelector(`[data-replies="${id}"]`); if (cb) cb.textContent = `Replies (${post(id).replies})`; return loadReplies(id); }
         if (r.status === "with_adult") {
           rememberRequest({ id: r.caseId, token: r.token, type: "danger", createdAt: new Date().toISOString() });
           fbx.innerHTML = `<div class="notice care"><p>${withCalls(t(r.message))}</p><a href="#talk/${esc(r.caseId)}">${esc(t("Open your conversation"))}</a></div>`;
@@ -784,9 +804,24 @@ async function space(kind) {
       const mine = !!b.closest(".replies").dataset.mine;
       if (!box.hidden) { box.hidden = true; return; }
       box.hidden = false;
-      box.innerHTML = `${mine ? `<button class="link" data-rhide="${esc(id)}">Hide this reply from my post</button>` : ""}
+      const author = b.closest(".reply").dataset.author;
+      box.innerHTML = state.myReplies[id] ? `<button class="link" data-rdelete="${esc(id)}">Delete my reply</button>`
+        : `${mine ? `<button class="link" data-rhide="${esc(id)}">Hide this reply from my post</button>` : ""}
+        <button class="link" data-block="${esc(author)}">Block ${esc(author)}</button>
         <p class="small"><b>Report this reply:</b></p>
         ${REPORT_REASONS.map(([k, label]) => `<button class="link" data-rreport="${esc(id)}" data-why="${k}">${esc(label)}</button>`).join("")}`;
+      return;
+    }
+    if ((b = el("[data-rdelete]"))) {
+      const id = b.dataset.rdelete, postId = b.closest(".replies").id.slice(4);
+      if (!confirm("Delete your reply?")) return;
+      try {
+        await api("POST", `/api/replies/${id}/delete`, { device: state.device });
+        delete state.myReplies[id]; save();
+        post(postId).replies = Math.max(0, post(postId).replies - 1);
+        const cb = document.querySelector(`[data-replies="${postId}"]`); if (cb) cb.textContent = post(postId).replies ? `Replies (${post(postId).replies})` : "Reply";
+        await loadReplies(postId);
+      } catch (err) { alert(err.message); }
       return;
     }
     if ((b = el("[data-rhide]")) || (b = el("[data-rreport]"))) {
@@ -803,8 +838,12 @@ async function space(kind) {
     }
     if ((b = el("[data-like]"))) {
       const id = b.dataset.like;
-      b.disabled = true; state.liked[id] = true; learn(post(id)?.tag, "like");
-      try { const r = await api("POST", `/api/posts/${id}/like`, {}); post(id).likes = r.likes; draw(); } catch { /* fine */ }
+      const undo = !!state.liked[id];
+      b.disabled = true;
+      if (undo) delete state.liked[id]; else state.liked[id] = true;
+      learn(post(id)?.tag, undo ? "unlike" : "like");
+      try { const r = await api("POST", `/api/posts/${id}/${undo ? "unlike" : "like"}`, {}); post(id).likes = r.likes; } catch { /* fine */ }
+      draw();
     } else if ((b = el("[data-more]"))) {
       const box = document.getElementById("more-" + b.dataset.more);
       const open = box.hidden;
@@ -812,8 +851,18 @@ async function space(kind) {
       document.querySelectorAll("#feed [data-more]").forEach((m) => m.setAttribute("aria-expanded", "false"));
       if (!open) return;
       box.hidden = false; b.setAttribute("aria-expanded", "true");
-      box.innerHTML = `<button class="link" data-report-start="${esc(b.dataset.more)}">Report this post</button>
-        <button class="link" data-hide="${esc(b.dataset.more)}">Hide this post for me</button>`;
+      const p = post(b.dataset.more);
+      box.innerHTML = state.myPosts[b.dataset.more]
+        ? `<button class="link" data-delete="${esc(b.dataset.more)}">Delete my post</button>`
+        : `<button class="link" data-report-start="${esc(b.dataset.more)}">Report this post</button>
+        <button class="link" data-hide="${esc(b.dataset.more)}">Hide this post for me</button>
+        <button class="link" data-block="${esc(p?.author || "")}">Block ${esc(p?.author || "this person")}</button>`;
+    } else if ((b = el("[data-delete]"))) {
+      if (!confirm("Delete your post? It will disappear for everyone.")) return;
+      try { await api("POST", `/api/posts/${b.dataset.delete}/delete`, { device: state.device }); posts = posts.filter((p) => p.id !== b.dataset.delete); draw(); }
+      catch (err) { alert(err.message); }
+    } else if ((b = el("[data-block]"))) {
+      blockPerson(b.dataset.block) && draw();
     } else if ((b = el("[data-hide]"))) {
       state.hiddenPosts[b.dataset.hide] = true; learn(post(b.dataset.hide)?.tag, "hide"); draw();
     } else if ((b = el("[data-report-start]"))) {
@@ -978,6 +1027,7 @@ async function adult() {
     if (act === "done") body.outcome = screen.querySelector(`select[data-outcome="${id}"]`).value;
     if (act === "take" && b.dataset.other && !confirm(`${b.dataset.other} has this request. Take it over?`)) return;
     if (act === "remove" && !confirm("Remove this post?")) return;
+    if (act === "pause" && !confirm("Pause this person from posting and replying for 7 days? They can still talk to a trained adult.")) return;
     b.disabled = true;
     try { await api("POST", `/api/adult/cases/${id}/${act}`, body, token); if (act === "message") screen.querySelector(`textarea[data-reply="${id}"]`).value = ""; }
     catch (err) { alert(err.message); }
@@ -1006,7 +1056,7 @@ function caseCard(c, me, isOpen, draft = "") {
       <span class="meta">${c.urgent ? "URGENT REPORT" : c.type === "review" && c.reply ? "Reply to check" : c.type === "review" && c.post?.hasImage ? "Picture to check" : TYPE_LABEL[c.type]} · ${esc(c.pseudonym)} · reached out ${clock(c.createdAt)}</span><br>
       <span class="small">${status}</span>
       ${c.topic ? `<br><span class="small muted">About: ${esc(c.topic)}</span>` : ""}
-      ${c.person ? `<br><span class="small muted" title="A private label for the team. Young people never see it.">${esc(c.person.label)} · this week: ${c.person.notShown} post${c.person.notShown === 1 ? "" : "s"} or replies not shown · ${c.person.requests} request${c.person.requests === 1 ? "" : "s"} for help</span>${c.person.notShown >= 3 ? ` <b class="bad small">Keep an eye on this person</b>` : ""}` : ""}
+      ${c.person ? `<br><span class="small muted" title="A private label for the team. Young people never see it.">${esc(c.person.label)} · this week: ${c.person.notShown} post${c.person.notShown === 1 ? "" : "s"} or replies not shown · ${c.person.requests} request${c.person.requests === 1 ? "" : "s"} for help</span>${c.person.notShown >= 3 ? ` <b class="bad small">Keep an eye on this person</b>` : ""}${c.person.pausedUntil ? ` <b class="small">Paused until ${clock(c.person.pausedUntil)}</b>` : ""}` : ""}
     </summary>
     ${c.reason ? `<p class="small muted">${esc(c.reason)}${c.space ? " · in " + (c.space === "worked" ? "What Has Worked" : "Social Space") : ""}</p>` : ""}
     ${c.reply ? `<p class="small muted">In reply to: <span class="ugc">${esc((c.post?.text || "a post").slice(0, 140))}</span></p>` : ""}
@@ -1018,6 +1068,7 @@ function caseCard(c, me, isOpen, draft = "") {
     <div class="row">
       ${c.status !== "done" && c.takenBy !== me ? `<button data-act="take" data-id="${esc(c.id)}" ${c.takenBy ? `data-other="${esc(c.takenBy)}"` : ""}>${c.takenBy ? "Take over" : "Take this"}</button>` : ""}
       ${c.status === "taken" && c.takenBy === me ? `<button class="link small" data-act="release" data-id="${esc(c.id)}">Give back to the team</button>` : ""}
+      ${c.person && c.type !== "alert" && c.type !== "talk" ? (c.person.pausedUntil ? `<button class="link small" data-act="unpause" data-id="${esc(c.id)}">Let them post again</button>` : `<button class="link small" data-act="pause" data-id="${esc(c.id)}">Pause ${esc(c.person.label)} from posting (7 days)</button>`) : ""}
       ${c.type === "review" && c.status !== "done" ? `<button data-act="publish" data-id="${esc(c.id)}">Publish</button><button data-act="remove" data-id="${esc(c.id)}">Remove</button>` : ""}
     </div>
     ${chat && c.status !== "done" ? `<div class="row"><select data-outcome="${esc(c.id)}" aria-label="Outcome">${OUTCOMES.map((o) => `<option>${o}</option>`).join("")}</select>
