@@ -6,7 +6,8 @@ A working first version (MVP) of the app designed with young researchers in Joha
 
 | Screen | What works |
 |---|---|
-| **Home** | A made-up name (never a real one), links to everything, "Your conversations" when a trained adult has replied. |
+| **Home** | Links to everything, and "Your conversations" when a trained adult has replied. |
+| **Made-up names** | No sign-up. The server gives each phone a secret code and a unique made-up name (like "QuietFox482"); it keeps only a fingerprint of the code, never anything about the person. The name is used for posts and replies, and can change **once a month**. Trained adults see a private label ("Person 4F2A") and, for this week, how many of that phone's posts or replies weren't shown and how many times it asked for help, so they can notice someone who keeps causing harm, or who needs help. Clearing the app's data on the phone gives a new name and label. Talk to someone and the panic alert work even without a code. |
 | **Control Centre** | 26 steps to safety settings in Instagram, TikTok, Facebook and WhatsApp, by goal ("Stop strangers reaching me"…), with the exact taps and a progress bar. **On your phone:** a plan for time limits, pausing apps and quiet hours, with the steps for Android and iPhone. Our app can't change other apps or the phone, so the young person switches each setting. |
 | **Fact-Check** | One box: paste a post and add screenshots (up to 6), a voice note or a short video. "Add another post" checks up to 5 posts at once, each on its own. Plain words on what's accurate, misleading or not sure, sources only from the trusted list, and a help note on harm topics. Without the AI key, the sample posts still have answers. |
 | **Second Thought** | The young person pastes a message they're about to send, or one they got, and gets a second opinion. Nothing reads their messages; the text isn't kept. GRIT is still reviewing this feature. |

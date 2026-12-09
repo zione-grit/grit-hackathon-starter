@@ -26,7 +26,21 @@ const when = (iso) => {
 };
 const clock = (iso) => iso ? new Date(iso).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
 
-const PSEUDONYMS = ["RiverStone", "NightOwl7", "CitrusSky", "LunaBean", "TinyComet", "SoftThunder", "MapleKite", "GreenTaxi", "QuietFox", "SunnyBolt"];
+// ---------- Your made-up name ----------
+// No sign-up. The server gives this phone a secret code and a unique made-up name (like "QuietFox482").
+// The name can change once a month. The code stays on this phone.
+let meReady = null;
+function ensureMe() {
+  meReady = api("POST", "/api/me", { device: state.device || undefined })
+    .then((r) => { state.device = r.device; state.pseudonym = r.name; state.nameNext = r.nextChange; save(); return true; })
+    .catch(() => false);
+  return meReady;
+}
+// Before posting or replying: make sure this phone has its name.
+async function needMe() {
+  if (!(await (meReady || ensureMe())) && !(await ensureMe())) throw new Error("We couldn't connect. Try again in a minute.");
+  return state.device;
+}
 
 async function start() {
   [data, guide, msgs, help, worked, tr, feedTopics] = await Promise.all(
@@ -42,6 +56,7 @@ async function start() {
     const go = e.target.closest("[data-go]");
     if (go) { closeSheet(); location.hash = go.dataset.go; }
   });
+  ensureMe();
   setUpPanic();
   applyHelpLanguage();
   route();
@@ -67,7 +82,7 @@ function followLanguage(name) {
 
 function freshState() {
   return {
-    pseudonym: PSEUDONYMS[Math.floor(Math.random() * PSEUDONYMS.length)],
+    device: "", pseudonym: "", nameNext: "", // from the server (see ensureMe)
     done: {}, goal: "all", openApp: "Instagram",
     phone: { apps: {}, bedtime: "Off", device: "android" },
     liked: {},
@@ -112,14 +127,14 @@ function home() {
     <p class="small muted">The leaf at the top is for help and quick exit. We never read your messages or your feed.</p>
     ${checkedLanguages().length ? `<p class="small">Help messages in <select id="helpLang" class="inline" aria-label="Language for help messages"><option value="">English</option>${checkedLanguages().map(([k, l]) => `<option value="${k}" ${state.helpLang === k ? "selected" : ""}>${esc(l.name)}</option>`).join("")}</select></p>` : ""}
     <details class="small"><summary>My data on this phone</summary>
-      <p>Your made-up name, your Control Centre progress and the codes for your conversations are kept only on this phone.</p>
+      <p>Your Control Centre progress, your For you topics and the codes for your conversations are kept only on this phone. Our server knows your made-up name, never who you are. Clearing gives you a new name.</p>
       <button class="link small" id="reset">Clear everything on this phone</button>
     </details>`;
   const hl = document.getElementById("helpLang");
   if (hl) hl.onchange = () => { state.helpLang = hl.value; state.helpLangChosen = true; save(); applyHelpLanguage(); };
   document.getElementById("reset").onclick = () => {
     if (!confirm("Clear your name, progress and conversations from this phone? You won't be able to see your old conversations again.")) return;
-    localStorage.removeItem(STORE_KEY); state = freshState(); for (const app of PHONE_APPS) state.phone.apps[app] = { limit: 0, paused: false }; save(); home();
+    localStorage.removeItem(STORE_KEY); state = freshState(); for (const app of PHONE_APPS) state.phone.apps[app] = { limit: 0, paused: false }; save(); ensureMe(); home();
   };
 }
 
@@ -564,7 +579,7 @@ async function space(kind) {
     <h1>${isWorked ? "What Has Worked" : "Social Space"}</h1>
     <p class="muted">${isWorked ? "Share what helped you, so it can help someone else. Posts that show someone is in danger go to a trained adult, not the feed." : "A moderated space. Everyone uses a made-up name. Every post is checked before it shows."}</p>
     <div class="compose">
-      <p class="small">Posting as <b class="ugc">${esc(state.pseudonym)}</b> <button class="link small" id="newName">change</button></p>
+      <p class="small">Posting as <b class="ugc" id="myName">${esc(state.pseudonym || "…")}</b> <button class="link small" id="newName">change</button></p>
       <select id="tag" aria-label="Topic">${isWorked ? "" : `<option value="">Topic (you can skip this)</option>`}${topics.map((t) => `<option>${esc(t)}</option>`).join("")}</select>
       <textarea id="text" rows="3" maxlength="1000" placeholder="${esc(prompt)}"></textarea>
       <div id="picPreview"></div>
@@ -634,7 +649,7 @@ async function space(kind) {
       </div>`).join("") || `<p class="small muted">No replies yet. Be the first to say something kind.</p>`}
       <div class="chips starters">${feedTopics.replyStarters.map((t) => `<button class="chip" data-starter="${esc(id)}">${esc(t)}</button>`).join("")}</div>
       <textarea rows="2" maxlength="500" data-reply-text="${esc(id)}" placeholder="Write a kind reply" aria-label="Your reply">${esc(draft)}</textarea>
-      <div class="row"><button class="small-btn" data-send-reply="${esc(id)}">Reply as ${esc(state.pseudonym)}</button></div>
+      <div class="row"><button class="small-btn" data-send-reply="${esc(id)}">Reply as ${esc(state.pseudonym || "you")}</button></div>
       <div class="small" id="rfb-${esc(id)}" aria-live="polite"></div>`;
     box.dataset.mine = r.mine ? "1" : "";
   };
@@ -659,9 +674,20 @@ async function space(kind) {
 
   screen.querySelectorAll("[data-mode]").forEach((b) => b.onclick = () => { setMode(b.dataset.mode); draw(); });
   document.getElementById("resetLearn").onclick = () => { state.interests = {}; save(); setMode(mode); draw(); };
-  document.getElementById("newName").onclick = () => {
-    state.pseudonym = PSEUDONYMS[(PSEUDONYMS.indexOf(state.pseudonym) + 1) % PSEUDONYMS.length]; save();
-    screen.querySelector(".compose b").textContent = state.pseudonym;
+  (meReady || ensureMe()).then(() => { const n = document.getElementById("myName"); if (n) n.textContent = state.pseudonym || "…"; });
+  document.getElementById("newName").onclick = async () => {
+    const fb = document.getElementById("feedback");
+    if (state.nameNext && new Date(state.nameNext) > new Date()) {
+      fb.innerHTML = `<p class="notice">You can change your name once a month. Next time: ${new Date(state.nameNext).toLocaleDateString([], { day: "numeric", month: "long" })}.</p>`;
+      return;
+    }
+    if (!confirm("You can change your name once a month. A new made-up name will be picked for you. Change it now?")) return;
+    try {
+      const r = await api("POST", "/api/me/name", { device: await needMe() });
+      state.pseudonym = r.name; state.nameNext = r.nextChange; save();
+      document.getElementById("myName").textContent = r.name;
+      fb.innerHTML = `<p class="notice">You're now ${esc(r.name)}.</p>`;
+    } catch (err) { fb.innerHTML = `<p class="notice">${esc(err.message)}</p>`; }
   };
   document.getElementById("filters").onclick = (e) => {
     const b = e.target.closest("[data-filter]"); if (!b) return;
@@ -696,7 +722,7 @@ async function space(kind) {
     e.target.disabled = true;
     fb.innerHTML = picture ? `<p class="small muted">Checking your picture…</p>` : "";
     try {
-      const r = await api("POST", "/api/posts", { space: kind, author: state.pseudonym, text, tag, image: picture || undefined });
+      const r = await api("POST", "/api/posts", { space: kind, device: await needMe(), text, tag, image: picture || undefined });
       followLanguage(r.language);
       if (r.status === "sent_back") { fb.innerHTML = `<p class="notice">${esc(t(r.message))}</p>`; return; }
       if (r.ownerToken) { state.myPosts[r.post?.id || r.postId] = r.ownerToken; save(); }
@@ -737,7 +763,7 @@ async function space(kind) {
       if (!text) return;
       b.disabled = true;
       try {
-        const r = await api("POST", `/api/posts/${id}/replies`, { author: state.pseudonym, text });
+        const r = await api("POST", `/api/posts/${id}/replies`, { device: await needMe(), text });
         followLanguage(r.language);
         if (r.status === "sent_back") { fbx.innerHTML = `<p class="notice">${esc(t(r.message))}</p>`; return; }
         ta.value = "";
@@ -767,7 +793,7 @@ async function space(kind) {
       const id = b.dataset.rhide || b.dataset.rreport, postId = b.closest(".replies").id.slice(4);
       try {
         if (b.dataset.rhide) await api("POST", `/api/replies/${id}/hide`, { owner: state.myPosts[postId] });
-        else await api("POST", `/api/replies/${id}/report`, { by: state.pseudonym, reason: b.dataset.why });
+        else await api("POST", `/api/replies/${id}/report`, { device: state.device, reason: b.dataset.why });
         post(postId).replies = Math.max(0, post(postId).replies - 1);
         const cb = document.querySelector(`[data-replies="${postId}"]`); if (cb) cb.textContent = post(postId).replies ? `Replies (${post(postId).replies})` : "Reply";
         await loadReplies(postId);
@@ -798,7 +824,7 @@ async function space(kind) {
     } else if ((b = el("[data-report]"))) {
       const id = b.dataset.report, why = b.dataset.why, box = document.getElementById("more-" + id);
       try {
-        await api("POST", `/api/posts/${id}/report`, { by: state.pseudonym, reason: why });
+        await api("POST", `/api/posts/${id}/report`, { device: state.device, reason: why });
         learn(post(id)?.tag, "report");
         posts = posts.filter((p) => p.id !== id); draw();
         const thanks = `<p class="notice">Thanks for telling us. The post is hidden until a trained adult checks it.${why === "danger" || why === "sexual" ? ` If it's about you, <a href="#talk">talk to someone</a>.` : ""}</p>`;
@@ -848,7 +874,7 @@ async function talk(id) {
     if (!text) { document.getElementById("talkOut").innerHTML = `<p class="small">Write a message first. Even "hi" is fine.</p>`; return; }
     e.target.disabled = true;
     try {
-      const r = await api("POST", "/api/talk", { pseudonym: state.pseudonym, topic, text });
+      const r = await api("POST", "/api/talk", { device: state.device, topic, text });
       rememberRequest({ id: r.caseId, token: r.token, type: "talk", createdAt: r.request.createdAt });
       location.hash = "talk/" + r.caseId;
     } catch (err) { document.getElementById("talkOut").innerHTML = `<p class="notice">${esc(err.message)}</p>`; e.target.disabled = false; }
@@ -936,7 +962,7 @@ async function adult() {
   const drafts = Object.fromEntries([...screen.querySelectorAll("textarea[data-reply]")].map((t) => [t.dataset.reply, t.value]));
   screen.innerHTML = `
     <div class="row"><h1>Trained adults</h1><span class="small muted">Logged in as <b>${esc(me)}</b> · <button class="link small" id="logout">Log out</button></span></div>
-    <p class="small muted">Young people only see "a trained adult". Never share your own phone number or social media.</p>
+    <p class="small muted">Young people only see "a trained adult". Never share your own phone number or social media. "Person 4F2A" labels are private to the team: they show it's the same phone, never who it is.</p>
     <div class="chips">
       <button class="chip ${adultFilter === "open" ? "on" : ""}" data-f="open">Open (${open.length})</button>
       <button class="chip ${adultFilter === "mine" ? "on" : ""}" data-f="mine">Mine (${lists.mine.length})</button>
@@ -980,6 +1006,7 @@ function caseCard(c, me, isOpen, draft = "") {
       <span class="meta">${c.urgent ? "URGENT REPORT" : c.type === "review" && c.reply ? "Reply to check" : c.type === "review" && c.post?.hasImage ? "Picture to check" : TYPE_LABEL[c.type]} · ${esc(c.pseudonym)} · reached out ${clock(c.createdAt)}</span><br>
       <span class="small">${status}</span>
       ${c.topic ? `<br><span class="small muted">About: ${esc(c.topic)}</span>` : ""}
+      ${c.person ? `<br><span class="small muted" title="A private label for the team. Young people never see it.">${esc(c.person.label)} · this week: ${c.person.notShown} post${c.person.notShown === 1 ? "" : "s"} or replies not shown · ${c.person.requests} request${c.person.requests === 1 ? "" : "s"} for help</span>${c.person.notShown >= 3 ? ` <b class="bad small">Keep an eye on this person</b>` : ""}` : ""}
     </summary>
     ${c.reason ? `<p class="small muted">${esc(c.reason)}${c.space ? " · in " + (c.space === "worked" ? "What Has Worked" : "Social Space") : ""}</p>` : ""}
     ${c.reply ? `<p class="small muted">In reply to: <span class="ugc">${esc((c.post?.text || "a post").slice(0, 140))}</span></p>` : ""}
@@ -1032,7 +1059,7 @@ function setUpPanic() {
     e.target.disabled = true;
     const out = document.getElementById("alertOut");
     try {
-      const r = await api("POST", "/api/alert", { pseudonym: state.pseudonym });
+      const r = await api("POST", "/api/alert", { device: state.device });
       rememberRequest({ id: r.caseId, token: r.token, type: "alert", createdAt: r.request.createdAt });
       closeSheet(); location.hash = "talk/" + r.caseId;
     } catch (err) { out.textContent = err.message + " " + t("Please call Childline on 116."); }

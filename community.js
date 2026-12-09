@@ -118,6 +118,35 @@ export async function checkPost(text, ai = aiModerate) {
   return { status: a.status, reason: "AI: " + a.reason + (a.language ? " (" + a.language + ")" : ""), message: r.messages[key], language: a.language };
 }
 
+// ---------- Made-up names (no sign-up) ----------
+// Each phone gets a secret code from the server and a unique made-up name like "QuietFox482".
+// We keep only a fingerprint of the code (its hash) with the name: nothing about who the person is.
+// The name can change once every 30 days, so it can't be used to dodge moderation.
+// Trained adults see a private label ("Person 4F2A") and what happened this week, never anything real.
+const ADJECTIVES = ["Quiet", "Sunny", "Brave", "Calm", "Bright", "Swift", "Gentle", "Lucky", "Clever", "Kind", "Bold", "Happy",
+  "Silver", "Golden", "Misty", "Cosmic", "Lively", "Mellow", "Steady", "Wild", "Soft", "Tiny", "Green", "Blue"];
+const NOUNS = ["Fox", "Owl", "River", "Comet", "Kite", "Taxi", "Baobab", "Protea", "Kudu", "Zebra", "Meerkat", "Eagle",
+  "Star", "Moon", "Cloud", "Mango", "Lion", "Rhino", "Falcon", "Dune", "Thunder", "Stone", "Bean", "Sky"];
+const NAME_DAYS = 30;
+const pick = (list) => list[crypto.randomInt(list.length)];
+export const personLabel = (id) => id ? "Person " + id.slice(0, 4).toUpperCase() : "";
+
+async function freshName() {
+  const taken = new Set((await store.all("people")).map((x) => x.name.toLowerCase()));
+  for (let i = 0; i < 50; i++) {
+    const name = pick(ADJECTIVES) + pick(NOUNS) + crypto.randomInt(100, 1000);
+    if (!taken.has(name.toLowerCase())) return name;
+  }
+  return "Friend" + crypto.randomInt(100000, 1000000);
+}
+// The person behind a phone's code, or null.
+async function whoIs(device) {
+  if (!device || typeof device !== "string" || device.length < 20) return null;
+  return store.get("people", hash(device));
+}
+const nextChange = (p) => p.changedAt ? new Date(new Date(p.changedAt).getTime() + NAME_DAYS * 86_400_000) : null;
+const forPhone = (p, device) => ({ device, name: p.name, nextChange: nextChange(p)?.toISOString() || "" });
+
 // ---------- Helpers ----------
 const newId = (p) => p + Date.now().toString(36) + crypto.randomBytes(3).toString("hex");
 const now = () => new Date().toISOString();
@@ -141,8 +170,9 @@ function forYoung(c) {
   };
 }
 // What a trained adult sees. Never the secret code.
-function forAdult(c, posts, replies = new Map()) {
-  const { tokenHash, ...rest } = c;
+function forAdult(c, posts, replies = new Map(), week = new Map()) {
+  const { tokenHash, personId, ...rest } = c;
+  rest.person = personId ? { label: personLabel(personId), ...(week.get(personId) || { notShown: 0, requests: 0 }) } : null;
   const reply = c.replyId ? replies.get(c.replyId) : null;
   const post = c.postId ? posts.get(c.postId) : reply ? posts.get(reply.postId) : null;
   if (reply) rest.reply = { text: reply.text, author: reply.author, status: reply.status };
@@ -150,11 +180,11 @@ function forAdult(c, posts, replies = new Map()) {
     hasImage: !!post.image, image: c.status !== "done" ? post.image || "" : "" } : null };
 }
 
-async function newCase({ type, pseudonym, topic = "", text = "", postId = "", replyId = "", space = "", reason = "" }) {
+async function newCase({ type, pseudonym, personId = "", topic = "", text = "", postId = "", replyId = "", space = "", reason = "" }) {
   const token = crypto.randomBytes(24).toString("base64url");
   const c = {
     id: newId("c"), type, status: "new", createdAt: now(), pseudonym: cleanName(pseudonym),
-    topic, postId, replyId, space, reason, tokenHash: hash(token),
+    personId, topic, postId, replyId, space, reason, tokenHash: hash(token),
     messages: text ? [{ from: "young", text, at: now() }] : [],
     takenBy: "", takenAt: "", doneBy: "", doneAt: "", outcome: "",
     log: [{ at: now(), by: "app", what: "Request received" }],
@@ -191,6 +221,28 @@ export async function handle(req, res, url, readBody, send) {
   const m = (re) => p.match(re);
   let k;
 
+  // Made-up names
+  if (req.method === "POST" && p === "/api/me") {
+    const b = await readBody(req);
+    const known = await whoIs(b.device);
+    if (known) return send(res, 200, forPhone(known, b.device));
+    if (!allowed(req, "me", 300)) return send(res, 429, { error: "Try again a bit later." });
+    const device = crypto.randomBytes(24).toString("base64url");
+    const person = { id: hash(device), name: await freshName(), createdAt: now(), changedAt: "" };
+    await store.put("people", person);
+    return send(res, 200, forPhone(person, device));
+  }
+  if (req.method === "POST" && p === "/api/me/name") {
+    const b = await readBody(req);
+    const me = await whoIs(b.device);
+    if (!me) return send(res, 401, { error: "Please reload the app." });
+    const next = nextChange(me);
+    if (next && next > new Date()) return send(res, 400, { error: `You can change your name again on ${next.toLocaleDateString("en-ZA", { day: "numeric", month: "long" })}.`, nextChange: next.toISOString() });
+    const name = await freshName();
+    const p2 = await store.update("people", me.id, (x) => { x.name = name; x.changedAt = now(); return x; });
+    return send(res, 200, forPhone(p2, b.device));
+  }
+
   // Posts
   if (req.method === "GET" && p === "/api/posts") {
     const space = url.searchParams.get("space");
@@ -210,6 +262,8 @@ export async function handle(req, res, url, readBody, send) {
   }
   if (req.method === "POST" && p === "/api/posts") {
     const b = await readBody(req, 800_000);
+    const me = await whoIs(b.device);
+    if (!me) return send(res, 401, { error: "Please reload the app." });
     const space = SPACES.includes(b.space) ? b.space : null;
     const text = cleanText(b.text);
     const image = b.image ? String(b.image) : "";
@@ -229,14 +283,14 @@ export async function handle(req, res, url, readBody, send) {
       catch (err) { console.error("Picture check failed:", err.message); return send(res, 503, { error: "We couldn't check your picture right now. Try again in a minute, or post without it." }); }
       if (pic.sexual) {
         const msgs = (await rules()).messages;
-        const { c, token } = await newCase({ type: "danger", pseudonym: b.author, space, text,
+        const { c, token } = await newCase({ type: "danger", pseudonym: me.name, personId: me.id, space, text,
           reason: "Tried to post a picture that looked sexual. The picture was not kept." });
         return send(res, 200, { status: "picture_blocked", message: msgs.pictureBlocked, caseId: c.id, token });
       }
     }
     if (result.status === "sent_back") return send(res, 200, { status: "sent_back", message: result.message, language: result.language });
     const post = {
-      id: newId("p"), space, author: cleanName(b.author), text, tag: cleanText(b.tag, 40),
+      id: newId("p"), space, author: me.name, personId: me.id, text, tag: cleanText(b.tag, 40),
       status: result.status === "published" && !image ? "published" : result.status === "with_adult" ? "hidden" : "held",
       likes: 0, createdAt: now(),
       ownerHash: hash(ownerToken),
@@ -247,12 +301,12 @@ export async function handle(req, res, url, readBody, send) {
     if (post.status === "published") return send(res, 200, { status: "published", message: result.message, post: { id: post.id }, ownerToken, language: result.language });
     if (post.status === "held") {
       const reason = [image ? "Picture: check it before it shows" : "", pic?.categories.length ? "AI noticed: " + pic.categories.join(", ") : "", result.reason].filter(Boolean).join(" · ");
-      await newCase({ type: "review", pseudonym: post.author, postId: post.id, space, reason });
+      await newCase({ type: "review", pseudonym: post.author, personId: me.id, postId: post.id, space, reason });
       const message = image && result.status === "published" ? (await rules()).messages.pictureHeld : result.message;
       return send(res, 200, { status: "held", message, postId: post.id, ownerToken, language: result.language });
     }
     // Possible danger: not shown, a trained adult is told, and the young person can talk to them.
-    const { c, token } = await newCase({ type: "danger", pseudonym: post.author, postId: post.id, space, reason: result.reason, text });
+    const { c, token } = await newCase({ type: "danger", pseudonym: post.author, personId: me.id, postId: post.id, space, reason: result.reason, text });
     return send(res, 200, { status: "with_adult", message: result.message, caseId: c.id, token, language: result.language });
   }
   // Replies: Social Space only, words only, checked like posts. Never private messages.
@@ -269,6 +323,8 @@ export async function handle(req, res, url, readBody, send) {
   }
   if (req.method === "POST" && (k = m(/^\/api\/posts\/([\w-]+)\/replies$/))) {
     const b = await readBody(req);
+    const me = await whoIs(b.device);
+    if (!me) return send(res, 401, { error: "Please reload the app." });
     const post = await store.get("posts", k[1]);
     if (!post || post.status !== "published" || post.space !== "social") return send(res, 404, { error: "Not found" });
     const text = cleanText(b.text, 500);
@@ -277,16 +333,16 @@ export async function handle(req, res, url, readBody, send) {
     const result = await checkPost(text);
     if (result.status === "sent_back") return send(res, 200, { status: "sent_back", message: result.message, language: result.language });
     const reply = {
-      id: newId("r"), postId: post.id, author: cleanName(b.author), text, createdAt: now(),
+      id: newId("r"), postId: post.id, author: me.name, personId: me.id, text, createdAt: now(),
       status: result.status === "published" ? "published" : result.status === "held" ? "held" : "hidden",
     };
     await store.put("replies", reply);
     if (reply.status === "published") return send(res, 200, { status: "published", message: "", language: result.language });
     if (reply.status === "held") {
-      await newCase({ type: "review", pseudonym: reply.author, replyId: reply.id, space: "social", reason: "Reply: " + result.reason });
+      await newCase({ type: "review", pseudonym: reply.author, personId: me.id, replyId: reply.id, space: "social", reason: "Reply: " + result.reason });
       return send(res, 200, { status: "held", message: result.message, language: result.language });
     }
-    const { c, token } = await newCase({ type: "danger", pseudonym: reply.author, replyId: reply.id, space: "social", reason: "In a reply: " + result.reason, text });
+    const { c, token } = await newCase({ type: "danger", pseudonym: reply.author, personId: me.id, replyId: reply.id, space: "social", reason: "In a reply: " + result.reason, text });
     return send(res, 200, { status: "with_adult", message: result.message, caseId: c.id, token, language: result.language });
   }
   if (req.method === "POST" && (k = m(/^\/api\/replies\/([\w-]+)\/(hide|report)$/))) {
@@ -304,7 +360,8 @@ export async function handle(req, res, url, readBody, send) {
     if (!allowed(req, "report", 20)) return send(res, 429, { error: "Try again a bit later." });
     await store.update("replies", id, (x) => { x.status = "reported"; return x; });
     const why = REPORT_REASONS[b.reason] ? b.reason : "unkind";
-    const c = await newCase({ type: "review", pseudonym: reply.author, replyId: id, space: "social", reason: `Reply reported by ${cleanName(b.by)}: ${REPORT_REASONS[why]}` });
+    const by = await whoIs(b.device);
+    const c = await newCase({ type: "review", pseudonym: reply.author, personId: reply.personId || "", replyId: id, space: "social", reason: `Reply reported by ${by ? by.name + " (" + personLabel(by.id) + ")" : "someone"}: ${REPORT_REASONS[why]}` });
     if (why === "danger" || why === "sexual") await store.update("cases", c.c.id, (x) => { x.urgent = true; return x; });
     return send(res, 200, { ok: true });
   }
@@ -322,8 +379,9 @@ export async function handle(req, res, url, readBody, send) {
     if (!post) return send(res, 404, { error: "Not found" });
     if (action === "report" && post.status === "reported") {
       const why = REPORT_REASONS[b.reason] ? b.reason : "unkind";
-      const c = await newCase({ type: "review", pseudonym: post.author, postId: post.id, space: post.space,
-        reason: `Reported by ${cleanName(b.by)}: ${REPORT_REASONS[why]}` });
+      const by = await whoIs(b.device);
+      const c = await newCase({ type: "review", pseudonym: post.author, personId: post.personId || "", postId: post.id, space: post.space,
+        reason: `Reported by ${by ? by.name + " (" + personLabel(by.id) + ")" : "someone"}: ${REPORT_REASONS[why]}` });
       if (why === "danger" || why === "sexual") await store.update("cases", c.c.id, (x) => { x.urgent = true; return x; });
     }
     return send(res, 200, { ok: true, likes: post.likes });
@@ -336,7 +394,8 @@ export async function handle(req, res, url, readBody, send) {
     const text = alert ? cleanText(b.text) || "I pressed the help button." : cleanText(b.text);
     if (!text) return send(res, 400, { error: "Write a message first." });
     if (!allowed(req, "talk", 10)) return send(res, 429, { error: "You've sent a lot of requests. A trained adult will get back to you." });
-    const { c, token } = await newCase({ type: alert ? "alert" : "talk", pseudonym: b.pseudonym, topic: cleanText(b.topic, 60), text });
+    const me = await whoIs(b.device);
+    const { c, token } = await newCase({ type: alert ? "alert" : "talk", pseudonym: me?.name || "Someone", personId: me?.id || "", topic: cleanText(b.topic, 60), text });
     return send(res, 200, { caseId: c.id, token, request: forYoung(c) });
   }
   if ((k = m(/^\/api\/cases\/([\w-]+)(\/messages)?$/))) {
@@ -382,10 +441,16 @@ export async function handle(req, res, url, readBody, send) {
     if (req.method === "GET" && p === "/api/adult/cases") {
       const posts = new Map((await store.all("posts")).map((x) => [x.id, x]));
       const replies = new Map((await store.all("replies")).map((x) => [x.id, x]));
+      // This week, per person: posts or replies not shown (held, hidden, reported, removed) and requests for help.
+      const since = new Date(Date.now() - 7 * 86_400_000).toISOString(), week = new Map();
+      const add = (id, key) => { if (!id) return; const w = week.get(id) || { notShown: 0, requests: 0 }; w[key]++; week.set(id, w); };
+      for (const x of [...posts.values(), ...replies.values()]) if (x.createdAt >= since && x.status !== "published") add(x.personId, "notShown");
+      const allCases = await store.all("cases");
+      for (const x of allCases) if (x.createdAt >= since && x.type !== "review") add(x.personId, "requests");
       const rank = (c) => (c.status === "done" ? 2 : 0) + (isUrgent(c) ? 0 : 1);
-      const cases = (await store.all("cases"))
+      const cases = allCases
         .sort((a, b) => rank(a) - rank(b) || (a.status === "done" ? b.doneAt.localeCompare(a.doneAt) : a.createdAt.localeCompare(b.createdAt)))
-        .slice(0, 300).map((c) => forAdult(c, posts, replies));
+        .slice(0, 300).map((c) => forAdult(c, posts, replies, week));
       return send(res, 200, { me, cases });
     }
     if (req.method === "POST" && (k = m(/^\/api\/adult\/cases\/([\w-]+)\/(take|release|message|done|publish|remove)$/))) {
