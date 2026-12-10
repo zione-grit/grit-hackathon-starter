@@ -993,6 +993,36 @@ async function conversation(id) {
 const TYPE_LABEL = { alert: "PANIC ALERT", danger: "POSSIBLE DANGER (post)", talk: "Talk to someone", review: "Post check" };
 const OUTCOMES = ["Supported, no further action", "Referred to Childline", "Referred to GBV Command Centre", "Referred to police", "Referred to social worker", "No reply from the young person", "Other"];
 let adultFilter = "open";
+
+// ---------- Panic alarm on the trained adults' page ----------
+// Free, no phone service needed: keep this page open (on a phone or laptop) and a new panic alert
+// sounds an alarm, vibrates and shows a notification. Browsers only allow sound after a tap,
+// so the adult taps "Turn on the alarm" once.
+let seenAlerts = null;
+let alarmOn = false;
+let audio = null;
+function soundAlarm(name) {
+  try {
+    audio ||= new AudioContext();
+    audio.resume();
+    for (let i = 0; i < 6; i++) {          // six loud beeps, high and low, about 3 seconds
+      const o = audio.createOscillator(), g = audio.createGain();
+      o.type = "square"; o.frequency.value = i % 2 ? 660 : 990;
+      g.gain.value = 0.25;
+      o.connect(g); g.connect(audio.destination);
+      o.start(audio.currentTime + i * 0.5); o.stop(audio.currentTime + i * 0.5 + 0.35);
+    }
+  } catch { /* no sound on this device */ }
+  navigator.vibrate?.([600, 200, 600, 200, 600]);
+  if (window.Notification?.permission === "granted") new Notification("Safe Space panic alert", { body: `${name} pressed the panic button. Open the trained adults page.`, requireInteraction: true });
+}
+function checkNewAlerts(cases) {
+  const alerts = cases.filter((c) => c.type === "alert" && c.status === "new");
+  if (seenAlerts === null) { seenAlerts = new Set(alerts.map((c) => c.id)); return; }  // first load: no alarm for old ones
+  const fresh = alerts.filter((c) => !seenAlerts.has(c.id));
+  fresh.forEach((c) => seenAlerts.add(c.id));
+  if (fresh.length && alarmOn) soundAlarm(fresh[0].pseudonym);
+}
 // "Translate for me": a young person's words in English, for the adult only. Kept while the page is open.
 const adultTexts = new Map(), adultEnglish = new Map();
 let canTranslate = null;
@@ -1011,6 +1041,7 @@ async function adult() {
   try { r = await api("GET", "/api/adult/cases", null, token); }
   catch (err) { if (err.status === 401) { sessionStorage.removeItem("adultToken"); return adultLogin(); } screen.innerHTML = `<p>${esc(err.message)}</p>`; return; }
   const { me, cases, missing = [] } = r;
+  checkNewAlerts(cases);
   if (canTranslate === null) canTranslate = await api("GET", "/api/status").then((x) => x.translate).catch(() => false);
   const open = cases.filter((c) => c.status !== "done");
   const lists = { open, mine: open.filter((c) => c.takenBy === me), done: cases.filter((c) => c.status === "done") };
@@ -1021,6 +1052,7 @@ async function adult() {
   screen.innerHTML = `
     <div class="row"><h1>Trained adults</h1><span class="small muted">Logged in as <b>${esc(me)}</b> · <button class="link small" id="logout">Log out</button></span></div>
     <p class="small muted">Young people only see "a trained adult". Never share your own phone number or social media. "Person 4F2A" labels are private to the team: they show it's the same phone, never who it is.</p>
+    <p class="small">${alarmOn ? `🔔 <b>Alarm on.</b> Keep this page open: a new panic alert sounds an alarm. <button class="link small" id="alarmTest">Test it</button>` : `<button id="alarmOn">🔔 Turn on the panic alarm</button> <span class="muted">Keep this page open, and a new panic alert sounds an alarm on this device.</span>`}</p>
     <div class="chips">
       <button class="chip ${adultFilter === "open" ? "on" : ""}" data-f="open">Open (${open.length})</button>
       <button class="chip ${adultFilter === "mine" ? "on" : ""}" data-f="mine">Mine (${lists.mine.length})</button>
@@ -1030,8 +1062,15 @@ async function adult() {
     ${missing.length ? `<h2 class="section">Control Centre steps people couldn't find</h2>
       <p class="small muted">Check these on a real phone, fix the steps in data/control-guide.json, then mark them fixed.</p>
       <ul class="sources">${missing.map((x) => `<li><b>${esc(x.app)}:</b> ${esc(x.title)} <span class="small muted">· ${x.device === "iphone" ? "iPhone" : "Android"} · ${x.count} ${x.count === 1 ? "time" : "times"}</span> <button class="link small" data-fixed="${esc(x.id)}">Fixed</button></li>`).join("")}</ul>` : ""}
-    <p class="small muted">Refreshes every 15 seconds.</p>`;
+    <p class="small muted">Refreshes every ${alarmOn ? 10 : 15} seconds.</p>`;
   screen.querySelectorAll("[data-f]").forEach((b) => b.onclick = () => { adultFilter = b.dataset.f; adult(); });
+  document.getElementById("alarmOn")?.addEventListener("click", async () => {
+    alarmOn = true;
+    try { audio ||= new AudioContext(); await audio.resume(); } catch { /* no sound */ }
+    if (window.Notification && Notification.permission === "default") await Notification.requestPermission().catch(() => {});
+    adult();
+  });
+  document.getElementById("alarmTest")?.addEventListener("click", () => soundAlarm("Test"));
   screen.querySelectorAll("[data-fixed]").forEach((b) => b.onclick = async () => {
     b.disabled = true;
     try { await api("POST", `/api/adult/missing/${b.dataset.fixed}/fixed`, {}, token); } catch (err) { alert(err.message); }
@@ -1059,7 +1098,7 @@ async function adult() {
   poll = setInterval(() => {
     const typing = document.activeElement?.matches?.("textarea, select");
     if (location.hash.startsWith("#adult") && !typing) adult();
-  }, 15000);
+  }, alarmOn ? 10000 : 15000);
 }
 
 function caseCard(c, me, isOpen, draft = "") {
