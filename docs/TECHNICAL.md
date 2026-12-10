@@ -132,7 +132,7 @@ Put the key in a file called `.env` in the starter folder (copy `.env.example`, 
 OPENAI_API_KEY=sk-...
 ```
 
-No spaces, no quotes. Then `npm.cmd start`. The terminal says `Fact-Check: AI on (gpt-5-mini)`. Without the key it says `demo mode`.
+No spaces, no quotes. Then `npm.cmd start`. The terminal says `Fact-Check: AI on (gpt-6-luna)`. Without the key it says `demo mode`.
 
 - `.env` is in `.gitignore`, so it never goes to GitHub. Check with `git status`: `.env` must never appear in the list.
 - Never send `.env` to anyone or paste the key in chat.
@@ -151,7 +151,7 @@ No spaces, no quotes. Then `npm.cmd start`. The terminal says `Fact-Check: AI on
 | Name | What it does | Default |
 |---|---|---|
 | `OPENAI_API_KEY` | Switches Fact-Check AI on. Secret. On a laptop it can sit in `.env`; online, in Render's settings. | none (demo mode) |
-| `FACTCHECK_MODEL` | Which OpenAI model to use (it must be able to read pictures) | `gpt-5-mini` |
+| `FACTCHECK_MODEL` | Which OpenAI model to use (it must be able to read pictures) | `gpt-6-luna` |
 | `TRANSCRIBE_MODEL` | Which OpenAI model turns voice notes and video sound into words | `gpt-4o-mini-transcribe` |
 | `FACTCHECK_PER_HOUR` | Checks allowed per person per hour | 20 |
 | `FACTCHECK_PER_DAY` | Checks allowed for everyone together per day | 300 |
@@ -600,7 +600,7 @@ People without a GitHub account (the young people) give their text to their team
 1. Sign in at render.com with the GitHub account that owns the repo (zione-grit).
 2. **New → Blueprint**, pick `grit-hackathon-starter`. Render reads `render.yaml` (build: `npm install`, start: `npm start`, free plan).
 3. It asks for `OPENAI_API_KEY`: paste the event key (or leave it empty for demo mode).
-4. Wait for the build. The log should end with `Fact-Check: AI on (gpt-5-mini)`. Open the `onrender.com` link.
+4. Wait for the build. The log should end with `Fact-Check: AI on (gpt-6-luna)`. Open the `onrender.com` link.
 5. Every push to `main` on GitHub makes Render build the new version by itself (a few minutes).
 
 Good to know:

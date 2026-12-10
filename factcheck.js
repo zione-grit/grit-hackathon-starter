@@ -14,7 +14,7 @@ const PUBLIC = path.join(here, "public");
 const AI_DIR = path.join(here, "ai");
 const FACTSHEET_DIR = path.join(AI_DIR, "factsheet");
 // OpenAI for now. Claude is kept, switched off with //, for later.
-export const MODEL = process.env.FACTCHECK_MODEL || "gpt-5-mini";
+export const MODEL = process.env.FACTCHECK_MODEL || "gpt-6-luna";
 // export const MODEL = process.env.FACTCHECK_MODEL || "claude-opus-5-5";
 export const MAX_POST_CHARS = 2000;
 
