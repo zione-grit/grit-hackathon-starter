@@ -152,6 +152,7 @@ No spaces, no quotes. Then `npm.cmd start`. The terminal says `Fact-Check: AI on
 |---|---|---|
 | `OPENAI_API_KEY` | Switches Fact-Check AI on. Secret. On a laptop it can sit in `.env`; online, in Render's settings. | none (demo mode) |
 | `FACTCHECK_MODEL` | Which OpenAI model to use (it must be able to read pictures) | `gpt-6-luna` |
+| `FACTCHECK_WEB_SEARCH` | Optional. `on` lets the AI search only the trusted websites, so a source opens the exact page it used. Slower (up to a minute) and costs a little more. If the model can't search, Fact-Check still works without it. | `on` |
 | `TRANSCRIBE_MODEL` | Which OpenAI model turns voice notes and video sound into words | `gpt-4o-mini-transcribe` |
 | `FACTCHECK_PER_HOUR` | Checks allowed per person per hour | 20 |
 | `FACTCHECK_PER_DAY` | Checks allowed for everyone together per day | 300 |

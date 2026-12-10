@@ -12,6 +12,9 @@ services:
         sync: false
       - key: FACTCHECK_MODEL
         value: gpt-6-luna
+      # on: sources open the exact page on a trusted website (slower). off: the website's main page.
+      - key: FACTCHECK_WEB_SEARCH
+        value: "off"
       - key: TRANSCRIBE_MODEL
         value: gpt-4o-mini-transcribe
       # The free database link (from Neon), so posts and conversations are kept.

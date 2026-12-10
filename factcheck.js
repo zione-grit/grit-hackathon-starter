@@ -35,6 +35,17 @@ export const TRUSTED_SOURCES = (() => {
   catch { return [{ name: "Africa Check", url: "https://africacheck.org" }, { name: "Childline South Africa", url: "https://www.childlinesa.org.za" }]; }
 })();
 
+// Web search (optional): FACTCHECK_WEB_SEARCH=on lets the AI search ONLY the trusted websites,
+// so a source can open the exact page it used. Off by default: slower and costs a little more.
+export const WEB_SEARCH = /^(1|on|true|yes)$/i.test(process.env.FACTCHECK_WEB_SEARCH || "");
+const hostOf = (url) => { try { return new URL(url).hostname.toLowerCase().replace(/^www\./, ""); } catch { return ""; } };
+const TRUSTED_HOSTS = TRUSTED_SOURCES.map((s) => hostOf(s.url)).filter(Boolean);
+const SEARCH_PROMPT = `
+
+Web search: you may search, but only the trusted websites. Search for the page that best checks what this post claims.
+In sources, give the exact address of each page you used, and only pages that came up in your search.
+If no page checks the claim, give the website's main address from the list above.`;
+
 const SYSTEM_PROMPT = `You help young people in South Africa (aged 13 to 19) understand social media posts.
 You are part of a prototype built at a youth-led hackathon by GRIT (Gender Rights in Tech).
 
@@ -89,7 +100,7 @@ export async function readJson(file, fallback) {
 export async function buildPrompt() {
   const topics = await readFactsheet();
   const dict = (await readJson("dictionary.json", { words: [] })).words || [];
-  let prompt = SYSTEM_PROMPT;
+  let prompt = SYSTEM_PROMPT + (WEB_SEARCH ? SEARCH_PROMPT : "");
   if (topics.length) prompt += `\n\n<factsheet>\n${topics.map((t) => t.text.trim()).join("\n\n---\n\n")}\n</factsheet>`;
   if (dict.length) prompt += `\n\n<dictionary>\n${dict.map((d) => `- ${d.word} (${d.language}): ${d.meaning}${d.note ? ". " + d.note : ""}`).join("\n")}\n</dictionary>`;
   return prompt;
@@ -155,9 +166,20 @@ export async function demoAnswer(text) {
 }
 
 // Keep only sources from our trusted list, so no made-up links reach the screen.
-function cleanResult(result) {
-  const allowed = new Map(TRUSTED_SOURCES.map((s) => [s.url, s]));
-  result.sources = (result.sources || []).map((s) => allowed.get(s.url)).filter(Boolean);
+// With web search on, a source may open the exact page, but only if that page is on a trusted
+// website AND really came up in the search. Anything else falls back to the website's main page.
+const sameUrl = (u) => u.replace(/[?#].*$/, "").replace(/\/+$/, "").toLowerCase();
+function cleanResult(result, seen = []) {
+  const found = new Set(seen.map(sameUrl));
+  const out = new Map();
+  for (const s of result.sources || []) {
+    const site = TRUSTED_SOURCES.find((t) => hostOf(t.url) && hostOf(t.url) === hostOf(s.url || ""));
+    if (!site) continue;
+    const exact = /^https:\/\//i.test(s.url) && found.has(sameUrl(s.url)) && sameUrl(s.url) !== sameUrl(site.url);
+    const url = exact ? s.url.replace(/[?#].*$/, "") : site.url;
+    out.set(url, { name: site.name, url, exact });
+  }
+  result.sources = [...out.values()];
   return { ...result, mode: "ai" };
 }
 
@@ -287,27 +309,44 @@ export async function aiAnswer(text, media = { kind: "", images: [], sound: null
   const input = media.images.length
     ? [{ role: "user", content: [{ type: "input_text", text: words }, ...media.images.map((url) => ({ type: "input_image", image_url: url, detail: "auto" }))] }]
     : words;
-  const result = cleanResult(await askOpenAI({ instructions: await buildPrompt(), input, name: "fact_check", schema: RESULT_SCHEMA }));
+  const seen = [];
+  const answer = await askOpenAI({ instructions: await buildPrompt(), input, name: "fact_check", schema: RESULT_SCHEMA, search: WEB_SEARCH, seen });
+  const result = cleanResult(answer, seen);
   if (heard) result.heard = heard;
   return result;
 }
 
 // One call to OpenAI that must answer in the given JSON shape. Also used by the test script.
-export async function askOpenAI({ instructions, input, name, schema, model = MODEL }) {
+// search: let the AI search the trusted websites only. seen: an array that gets every page address it found.
+export async function askOpenAI({ instructions, input, name, schema, model = MODEL, search = false, seen = [] }) {
+  const body = {
+    model,
+    instructions,
+    input,
+    max_output_tokens: search ? 6000 : 4000,
+    store: false,
+    text: { format: { type: "json_schema", name, schema, strict: true } },
+  };
+  if (search) {
+    body.tools = [{ type: "web_search", filters: { allowed_domains: TRUSTED_HOSTS } }];
+    body.include = ["web_search_call.action.sources"];
+  }
   const r = await fetch("https://api.openai.com/v1/responses", {
     method: "POST",
     headers: { Authorization: `Bearer ${OPENAI_KEY}`, "Content-Type": "application/json" },
-    body: JSON.stringify({
-      model,
-      instructions,
-      input,
-      max_output_tokens: 4000,
-      store: false,
-      text: { format: { type: "json_schema", name, schema, strict: true } },
-    }),
-    signal: AbortSignal.timeout(60_000),
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(search ? 90_000 : 60_000),
   });
   const data = await r.json();
+  // If this model or account can't search, check without searching, so young people still get an answer.
+  if (search && !r.ok && r.status === 400 && /tool|web_search|search|include|filters/i.test(data.error?.message || "")) {
+    console.error("Web search not available, checking without it:", data.error?.message);
+    return askOpenAI({ instructions, input, name, schema, model, search: false, seen });
+  }
+  for (const o of data.output || []) {
+    for (const src of o.action?.sources || []) if (src.url) seen.push(src.url);
+    for (const c of o.content || []) for (const a of c.annotations || []) if (a.url) seen.push(a.url);
+  }
   if (!r.ok) {
     const msg = data.error?.message || "error";
     // A picture refused by OpenAI's safety checks gets the "declined" fixed reply.
