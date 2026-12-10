@@ -1073,6 +1073,7 @@ function caseCard(c, me, isOpen, draft = "") {
       <span class="meta">${c.urgent ? "URGENT REPORT" : c.type === "review" && c.reply ? "Reply to check" : c.type === "review" && c.post?.hasImage ? "Picture to check" : TYPE_LABEL[c.type]} · ${esc(c.pseudonym)} · reached out ${clock(c.createdAt)}</span><br>
       <span class="small">${status}</span>
       ${c.topic ? `<br><span class="small muted">About: ${esc(c.topic)}</span>` : ""}
+      ${c.location ? `<br><span class="small"><b class="bad">📍 Location</b> <a href="https://www.google.com/maps?q=${encodeURIComponent(c.location.lat + "," + c.location.lng)}" target="_blank" rel="noopener">Open map</a> · within about ${esc(c.location.accuracy)} m · updated ${clock(c.location.at)}</span>` : c.type === "alert" && c.locationDenied ? `<br><span class="small muted">Location not shared</span>` : ""}
       ${c.person ? `<br><span class="small muted" title="A private label for the team. Young people never see it.">${esc(c.person.label)} · this week: ${c.person.notShown} post${c.person.notShown === 1 ? "" : "s"} or replies not shown · ${c.person.requests} request${c.person.requests === 1 ? "" : "s"} for help</span>${c.person.notShown >= 3 ? ` <b class="bad small">Keep an eye on this person</b>` : ""}${c.person.pausedUntil ? ` <b class="small">Paused until ${clock(c.person.pausedUntil)}</b>` : ""}` : ""}
     </summary>
     ${c.reason ? `<p class="small muted">${esc(c.reason)}${c.space ? " · in " + (c.space === "worked" ? "What Has Worked" : "Social Space") : ""}</p>` : ""}
@@ -1115,6 +1116,36 @@ function adultLogin() {
   };
 }
 
+// ---------- Panic: share location ----------
+// Right away, then every 30 seconds for up to 30 minutes, until "Stop sharing" or the request is closed.
+let locationWatch = null;
+function stopSharing() {
+  if (locationWatch !== null) navigator.geolocation.clearWatch(locationWatch);
+  locationWatch = null;
+  document.getElementById("locBar")?.remove();
+}
+function shareLocation(caseId, token) {
+  const send = (body) => api("POST", `/api/cases/${caseId}/location`, { token, ...body }).then((r) => { if (r.stop) stopSharing(); }).catch(() => {});
+  if (!navigator.geolocation) return send({ denied: true });
+  stopSharing();
+  let last = 0;
+  const started = Date.now();
+  const got = (p) => {
+    if (Date.now() - started > 30 * 60_000) return stopSharing();
+    if (Date.now() - last < 30_000) return;
+    last = Date.now();
+    send({ lat: p.coords.latitude, lng: p.coords.longitude, accuracy: p.coords.accuracy });
+  };
+  navigator.geolocation.getCurrentPosition(got, () => send({ denied: true }), { enableHighAccuracy: true, timeout: 15000, maximumAge: 30000 });
+  locationWatch = navigator.geolocation.watchPosition((p) => got(p), () => {}, { enableHighAccuracy: true, maximumAge: 30000 });
+  const bar = document.createElement("div");
+  bar.id = "locBar";
+  bar.className = "locbar";
+  bar.innerHTML = `<span>${esc(t("Sharing your location with GRIT"))}</span> <button class="link">${esc(t("Stop sharing"))}</button>`;
+  bar.querySelector("button").onclick = stopSharing;
+  document.body.appendChild(bar);
+}
+
 // ---------- Discreet panic button and quick exit ----------
 function closeSheet() { document.getElementById("panicSheet").hidden = true; }
 function setUpPanic() {
@@ -1123,12 +1154,26 @@ function setUpPanic() {
   document.getElementById("sheetNumbers").innerHTML = helpNumbers(3);
   document.getElementById("panicBtn").onclick = () => { sheet.hidden = false; document.getElementById("alertOut").textContent = ""; };
   document.getElementById("closeSheet").onclick = closeSheet;
+  // Say what really happens: with a GRIT phone set, it rings straight away.
+  api("GET", "/api/status").then((s) => {
+    if (s.panicCall) document.getElementById("panicInfo").textContent = t("GRIT's phone rings straight away, and gets your location if you allow it. You don't have to talk. It does not call the police: in danger right now, call 10111.");
+  }).catch(() => {});
+  // Let people allow location before an emergency, so the panic button doesn't have to ask.
+  const ready = document.getElementById("locReady");
+  if (navigator.geolocation) {
+    navigator.permissions?.query({ name: "geolocation" }).then((p) => { ready.hidden = p.state === "granted"; }).catch(() => { ready.hidden = false; });
+    ready.onclick = () => navigator.geolocation.getCurrentPosition(
+      () => { ready.hidden = true; document.getElementById("alertOut").textContent = t("Location is on for the panic button."); },
+      () => { document.getElementById("alertOut").textContent = t("Location is off. You can still press the panic button."); },
+      { timeout: 15000 });
+  }
   document.getElementById("sendAlert").onclick = async (e) => {
     e.target.disabled = true;
     const out = document.getElementById("alertOut");
     try {
       const r = await api("POST", "/api/alert", { device: state.device });
       rememberRequest({ id: r.caseId, token: r.token, type: "alert", createdAt: r.request.createdAt });
+      shareLocation(r.caseId, r.token);
       closeSheet(); location.hash = "talk/" + r.caseId;
     } catch (err) { out.textContent = err.message + " " + t("Please call Childline on 116."); }
     finally { e.target.disabled = false; }

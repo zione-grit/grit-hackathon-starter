@@ -14,6 +14,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { MODEL, MAX_POST_CHARS, MAX_BODY_BYTES, client, aiAnswer, demoAnswer, findDemo, fixedReply, readMedia } from "./factcheck.js";
 import { initCommunity, handle, adultsReady, storeKind } from "./community.js";
+import { phoneReady } from "./phone.js";
 import { secondThought } from "./secondthought.js";
 import { translateReady } from "./translate.js";
 
@@ -71,7 +72,7 @@ const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, "http://x");
     if (url.pathname.startsWith("/api/") && url.pathname !== "/api/factcheck") {
       if (req.method === "GET" && url.pathname === "/api/status") {
-        return send(res, 200, { ai: !!client, translate: translateReady(), adults: adultsReady(), storage: storeKind() });
+        return send(res, 200, { ai: !!client, translate: translateReady(), adults: adultsReady(), storage: storeKind(), panicCall: phoneReady() });
       }
       if (req.method === "GET" && url.pathname === "/api/topics") return send(res, 200, { topics: await readTopics(), sources: await readSources() });
       if (req.method === "POST" && url.pathname === "/api/secondthought") {

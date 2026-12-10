@@ -15,7 +15,7 @@ A working first version (MVP) of the app designed with young researchers in Joha
 | **What Has Worked** | The same, with its own topics, writing prompts and search. "This helped" instead of replies, so it stays a library of tips. |
 | **Help centre** | Help numbers (tap to call), the 10 topic guides (sextortion, scams, bullying, fake news, HIV myths…), and the trusted websites. Fact-Check uses the same files. |
 | **Talk to someone** | The young person writes to a trained adult at GRIT and chats in the app. Only their phone has the code to see the conversation. Help numbers, tap to call. |
-| **Panic button** (leaf, top right) | "Press the panic button" alerts a trained adult (goes straight to the dashboard as urgent), quick exit (a weather screen; tap the temperature 3 times to come back), help numbers. |
+| **Panic button** (leaf, top right) | "Press the panic button" alerts a trained adult (straight to the dashboard as urgent). With Twilio set up, **GRIT's phone rings straight away** and gets a text with the **location** (a map link), so the young person doesn't have to talk. The location updates every 30 seconds for up to 30 minutes, the young person can tap "Stop sharing", and it's deleted when the request is marked done. They can allow location ahead of time from the panic sheet. Also: quick exit (a weather screen; tap the temperature 3 times to come back), help numbers. |
 | **Languages** | Young people write in any language; nothing they write is translated. With the AI key: every post is also checked by AI that understands South African languages and slang, so danger isn't missed; Fact-Check and Second Thought answer in the language of the post; trained adults get "Translate for me" under young people's messages. The short help messages (panic sheet, Talk to someone, after posting) can show in isiZulu, isiXhosa, Sesotho or Afrikaans once a speaker has checked them: `npm run draft-translations -- zu` makes AI drafts in `public/data/translations.json`, and the language only appears when `checkedBy` is filled in. |
 | **Trained adults** (`#adult`) | Log in. One shared list: urgent first. For each request: who reached out and when, **who took it** and when, the conversation, and **who marked it done**, when and how (outcome). Take, give back, take over, reply, mark done, publish or remove checked posts, and **pause a person from posting for 7 days** (they can still talk to a trained adult). Refreshes every 15 seconds. |
 
@@ -54,6 +54,7 @@ Render runs the server as a **Web Service** (not a Static Site). See the step-by
 | File | What it holds |
 |---|---|
 | `server.js` | The server: sends the app, answers Fact-Check, Second Thought and the guides. |
+| `phone.js` | Panic: rings GRIT's phone and texts the location (Twilio). |
 | `community.js` | Posts, moderation, Talk to someone, the panic alert, the adults' dashboard. |
 | `store.js` | Where shared data is kept: the database, or a file. |
 | `factcheck.js` | Fact-Check: the AI's instructions and the AI call. |

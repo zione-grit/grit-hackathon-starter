@@ -33,7 +33,8 @@
       <div class="sheet-card" role="dialog" aria-label="Help">
         <h2 data-t>Need help?</h2>
         <button class="big danger" id="sendAlert" data-t>Press the panic button</button>
-        <p class="small muted" data-t>A trained adult at GRIT sees it and replies to you in this app. It does not call the police: in danger right now, call 10111.</p>
+        <p class="small muted" id="panicInfo">A trained adult at GRIT sees it and replies to you in this app. It does not call the police: in danger right now, call 10111.</p>
+        <button class="link small" id="locReady" hidden>Allow location now, so help can find you faster</button>
         <p class="small" id="alertOut" aria-live="polite"></p>
         <button class="big" id="quickExit" data-t>Quick exit (hide this app)</button>
         <button class="big soft" data-go="talk" data-t>Talk to someone</button>

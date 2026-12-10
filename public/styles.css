@@ -172,3 +172,8 @@ main .starters button.chip:not(.link) { white-space: nowrap; flex: none; }
 /* Help centre */
 ul.sources { padding-left: 18px; }
 ul.sources li { margin: 6px 0; }
+
+/* Panic: "Sharing your location" bar */
+.locbar { position: fixed; left: 50%; bottom: 76px; transform: translateX(-50%); background: #7a1f1f; color: #fff;
+  padding: 8px 14px; border-radius: 999px; font-size: 14px; z-index: 50; box-shadow: 0 2px 8px rgba(0,0,0,.25); white-space: nowrap; }
+.locbar button.link { color: #fff; text-decoration: underline; margin-left: 6px; }

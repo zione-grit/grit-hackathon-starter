@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import * as store from "./store.js";
 import { client, askOpenAI, checkImage, imageCheckReady } from "./factcheck.js";
 import { toEnglish, translateReady } from "./translate.js";
+import { phoneReady, ringGrit, textGrit } from "./phone.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const DATA = path.join(here, "public", "data");
@@ -435,7 +436,41 @@ export async function handle(req, res, url, readBody, send) {
     if (!allowed(req, "talk", 10)) return send(res, 429, { error: "You've sent a lot of requests. A trained adult will get back to you." });
     const me = await whoIs(b.device);
     const { c, token } = await newCase({ type: alert ? "alert" : "talk", pseudonym: me?.name || "Someone", personId: me?.id || "", topic: cleanText(b.topic, 60), text });
-    return send(res, 200, { caseId: c.id, token, request: forYoung(c) });
+    // Panic: ring GRIT's phone straight away. The answer goes back to the phone at once; the call runs alongside.
+    if (alert && phoneReady()) {
+      ringGrit(c.pseudonym)
+        .then((what) => store.update("cases", c.id, (x) => { x.log.push({ at: now(), by: "app", what }); return x; }))
+        .catch((err) => console.error("Panic call:", err.message));
+    }
+    return send(res, 200, { caseId: c.id, token, request: forYoung(c), call: alert && phoneReady() });
+  }
+
+  // Panic: the phone sends its location (first right away, then every 30 seconds for up to 30 minutes),
+  // or says it couldn't. The first location is texted to GRIT's phone. Deleted when the request is marked done.
+  if (req.method === "POST" && (k = m(/^\/api\/cases\/([\w-]+)\/location$/))) {
+    const b = await readBody(req);
+    const c = await store.get("cases", k[1]);
+    if (!c || !b.token || !sameText(c.tokenHash, hash(b.token))) return send(res, 404, { error: "Not found" });
+    if (c.type !== "alert" || c.status === "done" || Date.now() - Date.parse(c.createdAt) > 30 * 60_000) return send(res, 200, { ok: true, stop: true });
+    const when = new Date().toLocaleTimeString("en-ZA", { timeZone: "Africa/Johannesburg", hour: "2-digit", minute: "2-digit" });
+    if (b.denied) {
+      if (c.location || c.locationDenied) return send(res, 200, { ok: true });
+      await store.update("cases", c.id, (x) => { x.locationDenied = true; x.log.push({ at: now(), by: "app", what: "Location not shared" }); return x; });
+      if (phoneReady()) textGrit(`Safe Space PANIC: ${c.pseudonym} pressed the panic button at ${when}. Their location was not shared. Open the trained adults page.`)
+        .then((what) => store.update("cases", c.id, (x) => { x.log.push({ at: now(), by: "app", what }); return x; })).catch(() => {});
+      return send(res, 200, { ok: true });
+    }
+    const lat = Number(b.lat), lng = Number(b.lng), accuracy = Math.round(Number(b.accuracy) || 0);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return send(res, 400, { error: "Bad location." });
+    if (c.location && Date.now() - Date.parse(c.location.at) < 20_000) return send(res, 200, { ok: true });
+    const first = !c.location;
+    const loc = { lat: Math.round(lat * 1e6) / 1e6, lng: Math.round(lng * 1e6) / 1e6, accuracy, at: now() };
+    await store.update("cases", c.id, (x) => { x.location = loc; if (first) x.log.push({ at: now(), by: "app", what: "Location shared" }); return x; });
+    if (first && phoneReady()) {
+      textGrit(`Safe Space PANIC: ${c.pseudonym} pressed the panic button at ${when}. Location: https://www.google.com/maps?q=${loc.lat},${loc.lng} (within about ${accuracy} m). Updates are on the trained adults page.`)
+        .then((what) => store.update("cases", c.id, (x) => { x.log.push({ at: now(), by: "app", what }); return x; })).catch(() => {});
+    }
+    return send(res, 200, { ok: true });
   }
   if ((k = m(/^\/api\/cases\/([\w-]+)(\/messages)?$/))) {
     const [, id, isMsg] = k;
@@ -526,6 +561,7 @@ export async function handle(req, res, url, readBody, send) {
         }
         if (action === "done") {
           x.status = "done"; x.doneBy = me; x.doneAt = now(); x.outcome = cleanText(b.outcome, 200) || "Done";
+          if (x.location) { delete x.location; x.log.push({ at: now(), by: "app", what: "Location deleted" }); }
           if (!x.takenBy) { x.takenBy = me; x.takenAt = now(); }
           x.log.push({ at: now(), by: me, what: "Marked done: " + x.outcome });
         }
