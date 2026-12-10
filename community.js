@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 // The shared parts of the app: Social Space and What Has Worked posts, Talk to someone,
 // the panic alert, and the trained adults' dashboard.
 // Young people never log in: each request gets a secret code that only their phone keeps.
@@ -217,6 +218,16 @@ export async function initCommunity(opts) {
 }
 export const storeKind = () => store.storeKind;
 
+// ---------- Control Centre: steps people couldn't find ----------
+// Only step ids from the guide are accepted. Nothing about the person is kept.
+const CONTROL_STEPS = (() => {
+  try {
+    const guide = JSON.parse(readFileSync(new URL("./public/data/control-guide.json", import.meta.url), "utf8"));
+    return new Map(Object.entries(guide.apps).flatMap(([app, steps]) => steps.map((s) => [s.id, { app, title: s.title }])));
+  } catch { return new Map(); }
+})();
+const DEVICES = ["android", "iphone"];
+
 // ---------- The routes ----------
 // Returns true if it answered the request.
 export async function handle(req, res, url, readBody, send) {
@@ -244,6 +255,19 @@ export async function handle(req, res, url, readBody, send) {
     const name = await freshName();
     const p2 = await store.update("people", me.id, (x) => { x.name = name; x.changedAt = now(); return x; });
     return send(res, 200, forPhone(p2, b.device));
+  }
+
+  // Control Centre: "I can't find this"
+  if (req.method === "POST" && p === "/api/control/missing") {
+    const b = await readBody(req);
+    const info = CONTROL_STEPS.get(String(b.step || ""));
+    const device = DEVICES.includes(b.device) ? b.device : "android";
+    if (!info) return send(res, 400, { error: "Unknown step." });
+    if (!allowed(req, "missing", 60)) return send(res, 429, { error: "Try again a bit later." });
+    const id = `${b.step}-${device}`;
+    const old = await store.get("missing", id);
+    await store.put("missing", { id, step: b.step, app: info.app, title: info.title, device, count: (old?.count || 0) + 1, lastAt: now() });
+    return send(res, 200, { ok: true });
   }
 
   // Posts
@@ -467,7 +491,12 @@ export async function handle(req, res, url, readBody, send) {
       const cases = allCases
         .sort((a, b) => rank(a) - rank(b) || (a.status === "done" ? b.doneAt.localeCompare(a.doneAt) : a.createdAt.localeCompare(b.createdAt)))
         .slice(0, 300).map((c) => forAdult(c, posts, replies, week, people));
-      return send(res, 200, { me, cases });
+      const missing = (await store.all("missing")).sort((a, b) => b.count - a.count);
+      return send(res, 200, { me, cases, missing });
+    }
+    if (req.method === "POST" && (k = m(/^\/api\/adult\/missing\/([\w-]+)\/fixed$/))) {
+      await store.remove("missing", k[1]);
+      return send(res, 200, { ok: true });
     }
     if (req.method === "POST" && (k = m(/^\/api\/adult\/cases\/([\w-]+)\/(pause|unpause)$/))) {
       const [, id, action] = k;

@@ -1,6 +1,6 @@
 {
-  "checkedNote": "App menus change often. Before testing, check every path on a real phone and fix it here.",
-  "teenNote": "Under 18? Instagram and Facebook Teen Accounts, and TikTok's settings for younger users, already switch on some of these for you. Check what yours shows.",
+  "checkedNote": "Apps change their menus often, so a step may look a bit different on your phone. Can't find it? Look for a search box in the app's settings and type the setting's name. Still can't find it? Tap \"I can't find this\" on that step, so we can fix it.",
+  "teenNote": "Under 18? Teen Accounts on Instagram and Facebook, and TikTok's settings for under-18s, may already have some of these on. Check what yours shows.",
   "goals": [
     {
       "id": "all",
@@ -169,7 +169,7 @@
         "path": [
           "Settings and privacy",
           "Content preferences",
-          "Filter video keywords"
+          "Filter keywords"
         ]
       },
       {
@@ -263,12 +263,14 @@
           "content"
         ],
         "title": "See less sensitive content",
-        "what": "Reduce upsetting content in your Feed.",
+        "what": "Facebook suggests fewer posts that may be upsetting.",
         "path": [
           "Menu",
           "Settings & privacy",
           "Settings",
-          "Content preferences"
+          "Content preferences",
+          "Sensitive content",
+          "Show less"
         ]
       },
       {
@@ -385,6 +387,6 @@
       }
     ]
   },
-  "_note": "Draft. Steps to each app's safety settings. App menus change often: the young people check every path on a real phone (Android and iPhone) and fix it here before testing. An outside app can't switch these for them; it shows the way.",
-  "ageNote": "The young people asked to choose the age group whose content they see. The platforms don't offer this. Closest: Teen Accounts (Instagram, Facebook), TikTok's settings for under-18s, Restricted Mode, private accounts."
+  "_note": "Steps to each app's safety settings, checked against help guides in December 2026. App menus change often: check each path on a real phone (Android and iPhone) when you can. Young people can tap \"I can't find this\", and trained adults see those reports on their page. An outside app can't switch these settings; it shows the way.",
+  "ageNote": "Want to see content made for your age? Apps don't let you pick an age group yet. What helps most: a Teen Account on Instagram or Facebook, Restricted Mode on TikTok, and a private account."
 }

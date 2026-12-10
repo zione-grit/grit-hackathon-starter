@@ -129,7 +129,7 @@ function home() {
     <p class="small muted">The leaf at the top is for help and quick exit. We never read your messages or your feed.</p>
     ${checkedLanguages().length ? `<p class="small">Help messages in <select id="helpLang" class="inline" aria-label="Language for help messages"><option value="">English</option>${checkedLanguages().map(([k, l]) => `<option value="${k}" ${state.helpLang === k ? "selected" : ""}>${esc(l.name)}</option>`).join("")}</select></p>` : ""}
     <details class="small"><summary>My data on this phone</summary>
-      <p>Your Control Centre progress, your For you topics and the codes for your conversations are kept only on this phone. Our server knows your made-up name, never who you are. Clearing gives you a new name.</p>
+      <p>Your Control Centre progress, your For you topics and the codes for your conversations are kept only on this phone. We only know your made-up name, never who you are. Clearing gives you a new name.</p>
       ${Object.keys(state.blocked).length ? `<p>Blocked: ${Object.keys(state.blocked).map((n) => `<span class="ugc">${esc(n)}</span> <button class="link small" data-unblock="${esc(n)}">unblock</button>`).join(" · ")}</p>` : ""}
       <button class="link small" id="reset">Clear everything on this phone</button>
     </details>`;
@@ -175,7 +175,7 @@ function control() {
   const path = (steps) => `<ol class="path small">${steps.map((p) => `<li>${esc(p)}</li>`).join("")}</ol>`;
   screen.innerHTML = `
     <h1>Control Centre</h1>
-    <p class="muted">You decide how your apps work for you. We show you exactly where each setting is, and you switch it. No adult can change this for you here.</p>
+    <p class="muted">You decide how your apps work for you. We show you where each setting is, and you switch it. Nobody else can change it for you here.</p>
     <div class="progress" aria-label="Your safety check">
       <div class="bar"><span style="width:${pct}%"></span></div>
       <p class="small"><b>${doneCount} of ${all.length}</b> steps done</p>
@@ -217,6 +217,14 @@ function control() {
   screen.querySelectorAll("[data-device]").forEach((b) => b.onclick = () => { state.phone.device = b.dataset.device; save(); control(); });
   screen.querySelectorAll("[data-appcard]").forEach((d) => d.addEventListener("toggle", () => { if (d.open) { state.openApp = d.dataset.appcard; save(); } }));
   screen.querySelectorAll("button.where").forEach((b) => b.onclick = () => b.nextElementSibling.hidden = !b.nextElementSibling.hidden);
+  screen.querySelectorAll("[data-missing]").forEach((b) => b.onclick = async () => {
+    b.disabled = true;
+    try { await api("POST", "/api/control/missing", { step: b.dataset.missing, device: state.phone.device }); } catch { /* still show the tip */ }
+    const tip = document.createElement("p");
+    tip.className = "small note";
+    tip.textContent = `Thanks for telling us. We'll check this step. For now, look for a search box in the app's settings and type "${b.dataset.setting}".`;
+    b.replaceWith(tip);
+  });
   screen.querySelectorAll("input[data-done]").forEach((c) => c.onchange = () => { state.done[c.dataset.done] = c.checked; save(); control(); });
   screen.querySelectorAll("[data-phone]").forEach((el) => el.addEventListener("input", onPhone));
   document.getElementById("bedtime").onchange = (e) => { state.phone.bedtime = e.target.value; save(); savedMsg("Quiet hours"); };
@@ -231,6 +239,7 @@ function stepCard(s, app) {
         <button class="link small where">Show me where</button>
         <ol class="path small" hidden>${s.path.map((p) => `<li>${esc(p)}</li>`).join("")}</ol>
       </div>
+      <div class="row"><button class="link small missing" data-missing="${esc(s.id)}" data-setting="${esc(s.path.at(-1).split(":")[0])}">I can't find this</button></div>
       ${APP_LINKS[app] ? `<div class="row"><a class="small open-app" href="${APP_LINKS[app]}" target="_blank" rel="noopener">Open ${esc(app)}</a> <span class="badge r-guide">You switch it</span></div>` : ""}
     </div>`;
 }
@@ -1001,7 +1010,7 @@ async function adult() {
   let r;
   try { r = await api("GET", "/api/adult/cases", null, token); }
   catch (err) { if (err.status === 401) { sessionStorage.removeItem("adultToken"); return adultLogin(); } screen.innerHTML = `<p>${esc(err.message)}</p>`; return; }
-  const { me, cases } = r;
+  const { me, cases, missing = [] } = r;
   if (canTranslate === null) canTranslate = await api("GET", "/api/status").then((x) => x.translate).catch(() => false);
   const open = cases.filter((c) => c.status !== "done");
   const lists = { open, mine: open.filter((c) => c.takenBy === me), done: cases.filter((c) => c.status === "done") };
@@ -1018,8 +1027,16 @@ async function adult() {
       <button class="chip ${adultFilter === "done" ? "on" : ""}" data-f="done">Done (${lists.done.length})</button>
     </div>
     ${lists[adultFilter].length ? lists[adultFilter].map((c) => caseCard(c, me, opened.has(c.id), drafts[c.id])).join("") : `<p class="muted">Nothing here.</p>`}
+    ${missing.length ? `<h2 class="section">Control Centre steps people couldn't find</h2>
+      <p class="small muted">Check these on a real phone, fix the steps in data/control-guide.json, then mark them fixed.</p>
+      <ul class="sources">${missing.map((x) => `<li><b>${esc(x.app)}:</b> ${esc(x.title)} <span class="small muted">· ${x.device === "iphone" ? "iPhone" : "Android"} · ${x.count} ${x.count === 1 ? "time" : "times"}</span> <button class="link small" data-fixed="${esc(x.id)}">Fixed</button></li>`).join("")}</ul>` : ""}
     <p class="small muted">Refreshes every 15 seconds.</p>`;
   screen.querySelectorAll("[data-f]").forEach((b) => b.onclick = () => { adultFilter = b.dataset.f; adult(); });
+  screen.querySelectorAll("[data-fixed]").forEach((b) => b.onclick = async () => {
+    b.disabled = true;
+    try { await api("POST", `/api/adult/missing/${b.dataset.fixed}/fixed`, {}, token); } catch (err) { alert(err.message); }
+    adult();
+  });
   document.getElementById("logout").onclick = () => { sessionStorage.removeItem("adultToken"); document.title = "Safe Space"; adultLogin(); };
   screen.querySelectorAll("[data-act]").forEach((b) => b.onclick = async () => {
     const id = b.dataset.id, act = b.dataset.act, body = {};
